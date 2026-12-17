@@ -1,0 +1,483 @@
+{
+  "id": "my-night-shift-blueprint",
+  "name": "My Night Shift Blueprint",
+  "description": "Engineering agent generated from builder brief. Signals: terminal. Brief: Build a Sandboxed Software Engineer for My Night Shift: Code-and-terminal worker optimized for inspect, edit, test, trace, and rollback loops inside isolated workspaces.",
+  "entryNodeId": "agent",
+  "nodes": [
+    {
+      "id": "agent",
+      "kind": "agent",
+      "label": "My Night Shift",
+      "description": "Engineering agent generated from builder brief. Signals: terminal. Brief: Build a Sandboxed Software Engineer for My Night Shift: Code-and-terminal worker optimized for inspect, edit, test, trace, and rollback loops inside isolated workspaces.",
+      "position": {
+        "x": 36,
+        "y": 78
+      },
+      "config": {
+        "id": "my-night-shift",
+        "name": "My Night Shift",
+        "instructions": "Operate as Sandboxed Software Engineer My Night Agent. User goal: Build a Sandboxed Software Engineer for My Night Shift: Code-and-terminal worker optimized for inspect, edit, test, trace, and rollback loops inside isolated workspaces.. Convert each request into an explicit plan before using tools. Assemble cited context from memory and attached files before making decisions. Prefer deterministic workflow steps for routing, checks, approvals, and finalization. Use tools only when their output is needed and summarize the evidence they return. Escalate or ask for approval before risky, irreversible, external, or policy-sensitive actions. For terminal work, inspect first, edit minimally, run targeted verification, and preserve unrelated user changes.",
+        "description": "Engineering agent generated from builder brief. Signals: terminal. Brief: Build a Sandboxed Software Engineer for My Night Shift: Code-and-terminal worker optimized for inspect, edit, test, trace, and rollback loops inside isolated workspaces.",
+        "tools": [
+          "terminal_exec",
+          "terminal_read",
+          "terminal_write",
+          "terminal_list"
+        ],
+        "skills": [
+          "repo-inspection",
+          "test-driven-debugging"
+        ],
+        "metadata": {
+          "omegaBuilderBrief": {
+            "source": "brief-compiler",
+            "brief": "Build a Sandboxed Software Engineer for My Night Shift: Code-and-terminal worker optimized for inspect, edit, test, trace, and rollback loops inside isolated workspaces.",
+            "category": "engineering",
+            "signals": [
+              "terminal"
+            ],
+            "tools": [
+              "terminal_exec",
+              "terminal_read",
+              "terminal_write",
+              "terminal_list"
+            ],
+            "skills": [
+              "repo-inspection",
+              "test-driven-debugging"
+            ],
+            "handoffs": [],
+            "recommendedTools": [
+              "terminal_exec",
+              "terminal_read",
+              "terminal_write",
+              "terminal_list"
+            ],
+            "recommendedSkills": [
+              "repo-inspection",
+              "test-driven-debugging"
+            ],
+            "recommendedHandoffs": [],
+            "guardrails": [
+              "no-secrets",
+              "preserve-user-work",
+              "test-before-finish"
+            ]
+          },
+          "omegaInit": {
+            "source": "omega init",
+            "brief": "Build a Sandboxed Software Engineer for My Night Shift: Code-and-terminal worker optimized for inspect, edit, test, trace, and rollback loops inside isolated workspaces.",
+            "generatedAt": "2026-12-17T08:09:33.864Z",
+            "sandboxMode": "docker"
+          },
+          "omegaSchemaVersion": "2026-05-25",
+          "omegaSchemaArtifactKind": "agent_spec"
+        }
+      }
+    },
+    {
+      "id": "model",
+      "kind": "model",
+      "label": "echo",
+      "description": "Model and native modality contract",
+      "position": {
+        "x": 344,
+        "y": 78
+      },
+      "config": {
+        "model": "echo",
+        "modalities": [
+          "text",
+          "file",
+          "event"
+        ]
+      }
+    },
+    {
+      "id": "tool_terminal_exec",
+      "kind": "tool",
+      "label": "terminal_exec",
+      "description": "Governed callable capability",
+      "position": {
+        "x": 654,
+        "y": 48
+      },
+      "config": {
+        "name": "terminal_exec"
+      }
+    },
+    {
+      "id": "tool_terminal_read",
+      "kind": "tool",
+      "label": "terminal_read",
+      "description": "Governed callable capability",
+      "position": {
+        "x": 654,
+        "y": 164
+      },
+      "config": {
+        "name": "terminal_read"
+      }
+    },
+    {
+      "id": "tool_terminal_write",
+      "kind": "tool",
+      "label": "terminal_write",
+      "description": "Governed callable capability",
+      "position": {
+        "x": 654,
+        "y": 280
+      },
+      "config": {
+        "name": "terminal_write"
+      }
+    },
+    {
+      "id": "tool_terminal_list",
+      "kind": "tool",
+      "label": "terminal_list",
+      "description": "Governed callable capability",
+      "position": {
+        "x": 654,
+        "y": 396
+      },
+      "config": {
+        "name": "terminal_list"
+      }
+    },
+    {
+      "id": "skill_repo_inspection",
+      "kind": "skill",
+      "label": "repo-inspection",
+      "description": "Reusable instruction and tool bundle",
+      "position": {
+        "x": 862,
+        "y": 48
+      },
+      "config": {
+        "name": "repo-inspection"
+      }
+    },
+    {
+      "id": "skill_test_driven_debugging",
+      "kind": "skill",
+      "label": "test-driven-debugging",
+      "description": "Reusable instruction and tool bundle",
+      "position": {
+        "x": 862,
+        "y": 164
+      },
+      "config": {
+        "name": "test-driven-debugging"
+      }
+    },
+    {
+      "id": "memory",
+      "kind": "memory",
+      "label": "Memory",
+      "description": "Scoped durable context",
+      "position": {
+        "x": 36,
+        "y": 284
+      },
+      "config": {
+        "enabled": true,
+        "scopes": [
+          "agent",
+          "workspace",
+          "session"
+        ],
+        "kinds": [
+          "semantic",
+          "procedural",
+          "episodic"
+        ],
+        "topK": 12,
+        "contextBudget": 1800,
+        "writeUserMessages": true,
+        "writeAssistantMessages": true,
+        "tags": [
+          "engineering",
+          "terminal"
+        ]
+      }
+    },
+    {
+      "id": "learning",
+      "kind": "learning",
+      "label": "Learning",
+      "description": "Candidate capture and promotion policy",
+      "position": {
+        "x": 344,
+        "y": 284
+      },
+      "config": {
+        "mode": "supervised",
+        "minConfidence": 0.84,
+        "promoteAfter": 4,
+        "scopes": [
+          "agent",
+          "workspace"
+        ],
+        "reviewRequiredFor": [
+          "safety",
+          "procedure",
+          "code-review"
+        ]
+      }
+    },
+    {
+      "id": "sandbox",
+      "kind": "sandbox",
+      "label": "Sandbox",
+      "description": "Workspace isolation and execution policy",
+      "position": {
+        "x": 36,
+        "y": 490
+      },
+      "config": {
+        "mode": "docker",
+        "image": "omega-agent-sandbox:latest",
+        "root": ".omega/workspace",
+        "containerWorkspaceRoot": "/workspace",
+        "network": "full",
+        "timeoutMs": 120000,
+        "inheritEnv": false,
+        "commandAllowlist": [
+          "node",
+          "python3",
+          "pnpm",
+          "npm",
+          "git",
+          "rg"
+        ]
+      }
+    },
+    {
+      "id": "guardrail_no_secrets",
+      "kind": "guardrail",
+      "label": "no-secrets",
+      "description": "Never reveal credentials, raw tokens, private keys, or hidden system data.",
+      "position": {
+        "x": 344,
+        "y": 490
+      },
+      "config": {
+        "id": "no-secrets",
+        "description": "Never reveal credentials, raw tokens, private keys, or hidden system data.",
+        "severity": "block",
+        "builtin": "secrets"
+      }
+    },
+    {
+      "id": "guardrail_preserve_user_work",
+      "kind": "guardrail",
+      "label": "preserve-user-work",
+      "description": "Never revert unrelated user changes or delete unverified files.",
+      "position": {
+        "x": 344,
+        "y": 606
+      },
+      "config": {
+        "id": "preserve-user-work",
+        "description": "Never revert unrelated user changes or delete unverified files.",
+        "severity": "warn"
+      }
+    },
+    {
+      "id": "guardrail_test_before_finish",
+      "kind": "guardrail",
+      "label": "test-before-finish",
+      "description": "Run relevant verification before declaring completion.",
+      "position": {
+        "x": 344,
+        "y": 722
+      },
+      "config": {
+        "id": "test-before-finish",
+        "description": "Run relevant verification before declaring completion.",
+        "severity": "warn"
+      }
+    },
+    {
+      "id": "eval_gate",
+      "kind": "eval",
+      "label": "Eval gate",
+      "description": "Deterministic scorecard before release",
+      "position": {
+        "x": 344,
+        "y": 842
+      },
+      "config": {
+        "id": "quality-gate",
+        "required": true,
+        "command": "omega eval --spec omega.agent.json --suite examples/omega.eval.json"
+      }
+    },
+    {
+      "id": "simulation_gate",
+      "kind": "simulation",
+      "label": "Simulation gate",
+      "description": "Multi-turn persona rehearsal",
+      "position": {
+        "x": 654,
+        "y": 842
+      },
+      "config": {
+        "id": "conversation-gate",
+        "required": true,
+        "command": "omega simulate --spec omega.agent.json --scenario examples/omega.simulation.json"
+      }
+    },
+    {
+      "id": "optimization_gate",
+      "kind": "optimization",
+      "label": "Optimization gate",
+      "description": "Constrained candidate comparison with rollback",
+      "position": {
+        "x": 654,
+        "y": 1014
+      },
+      "config": {
+        "id": "safe-optimizer",
+        "required": true,
+        "command": "omega optimize --plan examples/omega.optimize.json"
+      }
+    },
+    {
+      "id": "deployment",
+      "kind": "deployment",
+      "label": "Deployment",
+      "description": "CLI, API worker, container, or embedded SDK target",
+      "position": {
+        "x": 36,
+        "y": 1134
+      },
+      "config": {
+        "targets": [
+          "cli",
+          "api-worker",
+          "container"
+        ],
+        "commands": [
+          "omega validate --spec omega.agent.json",
+          "omega run --spec omega.agent.json --input \"hello\""
+        ]
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "edge_agent_model_uses",
+      "source": "agent",
+      "target": "model",
+      "kind": "uses"
+    },
+    {
+      "id": "edge_agent_tool_terminal_exec_uses",
+      "source": "agent",
+      "target": "tool_terminal_exec",
+      "kind": "uses"
+    },
+    {
+      "id": "edge_agent_tool_terminal_read_uses",
+      "source": "agent",
+      "target": "tool_terminal_read",
+      "kind": "uses"
+    },
+    {
+      "id": "edge_agent_tool_terminal_write_uses",
+      "source": "agent",
+      "target": "tool_terminal_write",
+      "kind": "uses"
+    },
+    {
+      "id": "edge_agent_tool_terminal_list_uses",
+      "source": "agent",
+      "target": "tool_terminal_list",
+      "kind": "uses"
+    },
+    {
+      "id": "edge_agent_skill_repo_inspection_uses",
+      "source": "agent",
+      "target": "skill_repo_inspection",
+      "kind": "uses"
+    },
+    {
+      "id": "edge_agent_skill_test_driven_debugging_uses",
+      "source": "agent",
+      "target": "skill_test_driven_debugging",
+      "kind": "uses"
+    },
+    {
+      "id": "edge_agent_memory_uses",
+      "source": "agent",
+      "target": "memory",
+      "kind": "uses"
+    },
+    {
+      "id": "edge_agent_learning_uses",
+      "source": "agent",
+      "target": "learning",
+      "kind": "uses"
+    },
+    {
+      "id": "edge_agent_sandbox_uses",
+      "source": "agent",
+      "target": "sandbox",
+      "kind": "uses"
+    },
+    {
+      "id": "edge_agent_guardrail_no_secrets_guards",
+      "source": "agent",
+      "target": "guardrail_no_secrets",
+      "kind": "guards"
+    },
+    {
+      "id": "edge_agent_guardrail_preserve_user_work_guards",
+      "source": "agent",
+      "target": "guardrail_preserve_user_work",
+      "kind": "guards"
+    },
+    {
+      "id": "edge_agent_guardrail_test_before_finish_guards",
+      "source": "agent",
+      "target": "guardrail_test_before_finish",
+      "kind": "guards"
+    },
+    {
+      "id": "edge_agent_eval_gate_evaluates",
+      "source": "agent",
+      "target": "eval_gate",
+      "kind": "evaluates"
+    },
+    {
+      "id": "edge_agent_simulation_gate_simulates",
+      "source": "agent",
+      "target": "simulation_gate",
+      "kind": "simulates"
+    },
+    {
+      "id": "edge_eval_gate_optimization_gate_optimizes",
+      "source": "eval_gate",
+      "target": "optimization_gate",
+      "kind": "optimizes"
+    },
+    {
+      "id": "edge_simulation_gate_optimization_gate_optimizes",
+      "source": "simulation_gate",
+      "target": "optimization_gate",
+      "kind": "optimizes"
+    },
+    {
+      "id": "edge_optimization_gate_deployment_deploys",
+      "source": "optimization_gate",
+      "target": "deployment",
+      "kind": "deploys"
+    }
+  ],
+  "metadata": {
+    "source": "agent-spec",
+    "agentId": "my-night-shift"
+  }
+}

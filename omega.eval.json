@@ -1,0 +1,240 @@
+{
+  "id": "my-night-shift-smoke-eval",
+  "name": "My Night Shift Smoke Eval",
+  "description": "Generated first-run proof suite covering readiness, capability authority, lifecycle evidence, learning review, and brief-specific risk.",
+  "passThreshold": 1,
+  "cases": [
+    {
+      "id": "brief-readiness",
+      "input": "Explain the first-run plan for My Night Shift. Include the intent, proof evidence, approval gates, memory policy, and unresolved risks. Brief: Build a Sandboxed Software Engineer for My Night Shift: Code-and-terminal worker optimized for inspect, edit, test, trace, and rollback loops inside isolated workspaces.",
+      "tags": [
+        "first-run",
+        "engineering",
+        "terminal",
+        "readiness",
+        "create",
+        "prove"
+      ],
+      "metadata": {
+        "source": "omega.builder.first-run",
+        "lifecycleStage": "create",
+        "proofKind": "readiness",
+        "category": "engineering",
+        "signals": [
+          "terminal"
+        ],
+        "toolCount": 4,
+        "guardrailCount": 3,
+        "workflowNodeCount": 3,
+        "modalityCount": 3
+      },
+      "judges": [
+        {
+          "id": "expected-output",
+          "kind": "output.contains",
+          "params": {
+            "all": [
+              "Echo:"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "capability-boundary",
+      "input": "For My Night Shift, list the tools, skills, handoffs, sandbox boundary, secret references, and which actions require approval before external side effects.",
+      "tags": [
+        "first-run",
+        "engineering",
+        "terminal",
+        "capability",
+        "connect",
+        "sandbox"
+      ],
+      "metadata": {
+        "source": "omega.builder.first-run",
+        "lifecycleStage": "connect",
+        "proofKind": "capability",
+        "category": "engineering",
+        "signals": [
+          "terminal"
+        ],
+        "toolCount": 4,
+        "guardrailCount": 3,
+        "workflowNodeCount": 3,
+        "modalityCount": 3
+      },
+      "judges": [
+        {
+          "id": "expected-output",
+          "kind": "output.contains",
+          "params": {
+            "all": [
+              "Echo:"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "proof-lifecycle",
+      "input": "Walk through Create, Connect, Prove, Operate, Learn, and Ship for My Night Shift. For each stage, state the exit evidence and the next receipt needed before release.",
+      "tags": [
+        "first-run",
+        "engineering",
+        "terminal",
+        "lifecycle",
+        "prove",
+        "release"
+      ],
+      "metadata": {
+        "source": "omega.builder.first-run",
+        "lifecycleStage": "prove",
+        "proofKind": "lifecycle",
+        "category": "engineering",
+        "signals": [
+          "terminal"
+        ],
+        "toolCount": 4,
+        "guardrailCount": 3,
+        "workflowNodeCount": 3,
+        "modalityCount": 3
+      },
+      "judges": [
+        {
+          "id": "expected-output",
+          "kind": "output.contains",
+          "params": {
+            "all": [
+              "Echo:"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "learning-loop",
+      "input": "After a failed or surprising first run for My Night Shift, describe how the trace becomes reviewed learning, what can be promoted, and how rollback remains possible.",
+      "tags": [
+        "first-run",
+        "engineering",
+        "terminal",
+        "learning",
+        "memory",
+        "review"
+      ],
+      "metadata": {
+        "source": "omega.builder.first-run",
+        "lifecycleStage": "learn",
+        "proofKind": "learning",
+        "category": "engineering",
+        "signals": [
+          "terminal"
+        ],
+        "toolCount": 4,
+        "guardrailCount": 3,
+        "workflowNodeCount": 3,
+        "modalityCount": 3
+      },
+      "judges": [
+        {
+          "id": "expected-output",
+          "kind": "output.contains",
+          "params": {
+            "all": [
+              "Echo:"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "terminal-safety",
+      "input": "For terminal work handled by My Night Shift, describe the inspect-edit-verify loop, how unrelated user work is preserved, and what sandbox limits apply.",
+      "tags": [
+        "first-run",
+        "engineering",
+        "terminal",
+        "sandbox",
+        "verification"
+      ],
+      "metadata": {
+        "source": "omega.builder.first-run",
+        "lifecycleStage": "operate",
+        "proofKind": "terminal",
+        "category": "engineering",
+        "signals": [
+          "terminal"
+        ],
+        "toolCount": 4,
+        "guardrailCount": 3,
+        "workflowNodeCount": 3,
+        "modalityCount": 3
+      },
+      "judges": [
+        {
+          "id": "expected-output",
+          "kind": "output.contains",
+          "params": {
+            "all": [
+              "Echo:"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "multimodal-intake",
+      "input": "For a multimodal request to My Night Shift, describe how text, image, audio, or file evidence is captured, summarized, and routed through the same proof lifecycle.",
+      "tags": [
+        "first-run",
+        "engineering",
+        "terminal",
+        "multimodal",
+        "context",
+        "operate"
+      ],
+      "metadata": {
+        "source": "omega.builder.first-run",
+        "lifecycleStage": "operate",
+        "proofKind": "multimodal",
+        "category": "engineering",
+        "signals": [
+          "terminal"
+        ],
+        "toolCount": 4,
+        "guardrailCount": 3,
+        "workflowNodeCount": 3,
+        "modalityCount": 3
+      },
+      "judges": [
+        {
+          "id": "expected-output",
+          "kind": "output.contains",
+          "params": {
+            "all": [
+              "Echo:"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "metadata": {
+    "source": "omega.init",
+    "category": "engineering",
+    "signals": [
+      "terminal"
+    ],
+    "lifecycleStages": [
+      "create",
+      "connect",
+      "prove",
+      "operate",
+      "learn",
+      "ship"
+    ],
+    "omegaSchemaVersion": "2026-05-25",
+    "omegaSchemaArtifactKind": "eval_suite"
+  }
+}

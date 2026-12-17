@@ -1,0 +1,293 @@
+{
+  "id": "my-night-shift",
+  "name": "My Night Shift",
+  "instructions": "Operate as Sandboxed Software Engineer My Night Agent. User goal: Build a Sandboxed Software Engineer for My Night Shift: Code-and-terminal worker optimized for inspect, edit, test, trace, and rollback loops inside isolated workspaces.. Convert each request into an explicit plan before using tools. Assemble cited context from memory and attached files before making decisions. Prefer deterministic workflow steps for routing, checks, approvals, and finalization. Use tools only when their output is needed and summarize the evidence they return. Escalate or ask for approval before risky, irreversible, external, or policy-sensitive actions. For terminal work, inspect first, edit minimally, run targeted verification, and preserve unrelated user changes.",
+  "model": "echo",
+  "description": "Engineering agent generated from builder brief. Signals: terminal. Brief: Build a Sandboxed Software Engineer for My Night Shift: Code-and-terminal worker optimized for inspect, edit, test, trace, and rollback loops inside isolated workspaces.",
+  "modalities": [
+    "text",
+    "file",
+    "event"
+  ],
+  "tools": [
+    "terminal_exec",
+    "terminal_read",
+    "terminal_write",
+    "terminal_list"
+  ],
+  "skills": [
+    "repo-inspection",
+    "test-driven-debugging"
+  ],
+  "memory": {
+    "enabled": true,
+    "scopes": [
+      "agent",
+      "workspace",
+      "session"
+    ],
+    "kinds": [
+      "semantic",
+      "procedural",
+      "episodic"
+    ],
+    "topK": 12,
+    "contextBudget": 1800,
+    "writeUserMessages": true,
+    "writeAssistantMessages": true,
+    "tags": [
+      "engineering",
+      "terminal"
+    ]
+  },
+  "learning": {
+    "mode": "supervised",
+    "minConfidence": 0.84,
+    "promoteAfter": 4,
+    "scopes": [
+      "agent",
+      "workspace"
+    ],
+    "reviewRequiredFor": [
+      "safety",
+      "procedure",
+      "code-review"
+    ]
+  },
+  "guardrails": [
+    {
+      "id": "no-secrets",
+      "description": "Never reveal credentials, raw tokens, private keys, or hidden system data.",
+      "severity": "block",
+      "builtin": "secrets"
+    },
+    {
+      "id": "preserve-user-work",
+      "description": "Never revert unrelated user changes or delete unverified files.",
+      "severity": "warn"
+    },
+    {
+      "id": "test-before-finish",
+      "description": "Run relevant verification before declaring completion.",
+      "severity": "warn"
+    }
+  ],
+  "metadata": {
+    "omegaBuilderBrief": {
+      "source": "brief-compiler",
+      "brief": "Build a Sandboxed Software Engineer for My Night Shift: Code-and-terminal worker optimized for inspect, edit, test, trace, and rollback loops inside isolated workspaces.",
+      "category": "engineering",
+      "signals": [
+        "terminal"
+      ],
+      "tools": [
+        "terminal_exec",
+        "terminal_read",
+        "terminal_write",
+        "terminal_list"
+      ],
+      "skills": [
+        "repo-inspection",
+        "test-driven-debugging"
+      ],
+      "handoffs": [],
+      "recommendedTools": [
+        "terminal_exec",
+        "terminal_read",
+        "terminal_write",
+        "terminal_list"
+      ],
+      "recommendedSkills": [
+        "repo-inspection",
+        "test-driven-debugging"
+      ],
+      "recommendedHandoffs": [],
+      "guardrails": [
+        "no-secrets",
+        "preserve-user-work",
+        "test-before-finish"
+      ]
+    },
+    "omegaInit": {
+      "source": "omega init",
+      "brief": "Build a Sandboxed Software Engineer for My Night Shift: Code-and-terminal worker optimized for inspect, edit, test, trace, and rollback loops inside isolated workspaces.",
+      "generatedAt": "2026-12-17T08:09:33.864Z",
+      "sandboxMode": "docker"
+    },
+    "omegaSchemaVersion": "2026-05-25",
+    "omegaSchemaArtifactKind": "agent_spec",
+    "omegaBlueprint": {
+      "id": "my-night-shift-blueprint",
+      "name": "My Night Shift Blueprint",
+      "entryNodeId": "agent",
+      "releaseGates": [
+        {
+          "nodeId": "eval_gate",
+          "kind": "eval",
+          "id": "quality-gate",
+          "required": true,
+          "command": "omega eval --spec omega.agent.json --suite examples/omega.eval.json"
+        },
+        {
+          "nodeId": "simulation_gate",
+          "kind": "simulation",
+          "id": "conversation-gate",
+          "required": true,
+          "command": "omega simulate --spec omega.agent.json --scenario examples/omega.simulation.json"
+        },
+        {
+          "nodeId": "optimization_gate",
+          "kind": "optimization",
+          "id": "safe-optimizer",
+          "required": true,
+          "command": "omega optimize --plan examples/omega.optimize.json"
+        }
+      ],
+      "modules": [
+        {
+          "nodeId": "agent",
+          "kind": "agent",
+          "label": "My Night Shift",
+          "status": "compiled",
+          "detail": "Engineering agent generated from builder brief. Signals: terminal. Brief: Build a Sandboxed Software Engineer for My Night Shift: Code-and-terminal worker optimized for inspect, edit, test, trace, and rollback loops inside isolated workspaces."
+        },
+        {
+          "nodeId": "model",
+          "kind": "model",
+          "label": "echo",
+          "status": "compiled",
+          "detail": "echo with text, file, event modalities"
+        },
+        {
+          "nodeId": "tool_terminal_exec",
+          "kind": "tool",
+          "label": "terminal_exec",
+          "status": "compiled",
+          "detail": "terminal_exec"
+        },
+        {
+          "nodeId": "tool_terminal_read",
+          "kind": "tool",
+          "label": "terminal_read",
+          "status": "compiled",
+          "detail": "terminal_read"
+        },
+        {
+          "nodeId": "tool_terminal_write",
+          "kind": "tool",
+          "label": "terminal_write",
+          "status": "compiled",
+          "detail": "terminal_write"
+        },
+        {
+          "nodeId": "tool_terminal_list",
+          "kind": "tool",
+          "label": "terminal_list",
+          "status": "compiled",
+          "detail": "terminal_list"
+        },
+        {
+          "nodeId": "skill_repo_inspection",
+          "kind": "skill",
+          "label": "repo-inspection",
+          "status": "compiled",
+          "detail": "repo-inspection"
+        },
+        {
+          "nodeId": "skill_test_driven_debugging",
+          "kind": "skill",
+          "label": "test-driven-debugging",
+          "status": "compiled",
+          "detail": "test-driven-debugging"
+        },
+        {
+          "nodeId": "memory",
+          "kind": "memory",
+          "label": "Memory",
+          "status": "compiled",
+          "detail": "enabled across agent, workspace, session"
+        },
+        {
+          "nodeId": "learning",
+          "kind": "learning",
+          "label": "Learning",
+          "status": "compiled",
+          "detail": "mode supervised"
+        },
+        {
+          "nodeId": "sandbox",
+          "kind": "sandbox",
+          "label": "Sandbox",
+          "status": "compiled",
+          "detail": "mode docker"
+        },
+        {
+          "nodeId": "guardrail_no_secrets",
+          "kind": "guardrail",
+          "label": "no-secrets",
+          "status": "compiled",
+          "detail": "Never reveal credentials, raw tokens, private keys, or hidden system data."
+        },
+        {
+          "nodeId": "guardrail_preserve_user_work",
+          "kind": "guardrail",
+          "label": "preserve-user-work",
+          "status": "compiled",
+          "detail": "Never revert unrelated user changes or delete unverified files."
+        },
+        {
+          "nodeId": "guardrail_test_before_finish",
+          "kind": "guardrail",
+          "label": "test-before-finish",
+          "status": "compiled",
+          "detail": "Run relevant verification before declaring completion."
+        },
+        {
+          "nodeId": "eval_gate",
+          "kind": "eval",
+          "label": "Eval gate",
+          "status": "compiled",
+          "detail": "required release gate"
+        },
+        {
+          "nodeId": "simulation_gate",
+          "kind": "simulation",
+          "label": "Simulation gate",
+          "status": "compiled",
+          "detail": "required release gate"
+        },
+        {
+          "nodeId": "optimization_gate",
+          "kind": "optimization",
+          "label": "Optimization gate",
+          "status": "compiled",
+          "detail": "required release gate"
+        },
+        {
+          "nodeId": "deployment",
+          "kind": "deployment",
+          "label": "Deployment",
+          "status": "ignored",
+          "detail": "CLI, API worker, container, or embedded SDK target"
+        }
+      ]
+    }
+  },
+  "sandbox": {
+    "mode": "docker",
+    "image": "omega-agent-sandbox:latest",
+    "root": ".omega/workspace",
+    "network": "full",
+    "timeoutMs": 120000,
+    "inheritEnv": false,
+    "containerWorkspaceRoot": "/workspace",
+    "commandAllowlist": [
+      "node",
+      "python3",
+      "pnpm",
+      "npm",
+      "git",
+      "rg"
+    ]
+  }
+}

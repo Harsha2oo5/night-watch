@@ -1,0 +1,137 @@
+{
+  "description": "Engineering agent generated from builder brief. Signals: terminal. Brief: Build a Sandboxed Software Engineer for My Night Shift: Code-and-terminal worker optimized for inspect, edit, test, trace, and rollback loops inside isolated workspaces.",
+  "guardrails": [
+    {
+      "builtin": "secrets",
+      "description": "Never reveal credentials, raw tokens, private keys, or hidden system data.",
+      "id": "no-secrets",
+      "severity": "block"
+    },
+    {
+      "description": "Never revert unrelated user changes or delete unverified files.",
+      "id": "preserve-user-work",
+      "severity": "warn"
+    },
+    {
+      "description": "Run relevant verification before declaring completion.",
+      "id": "test-before-finish",
+      "severity": "warn"
+    }
+  ],
+  "id": "my-night-shift",
+  "instructions": "Operate as Sandboxed Software Engineer My Night Agent. User goal: Build a Sandboxed Software Engineer for My Night Shift: Code-and-terminal worker optimized for inspect, edit, test, trace, and rollback loops inside isolated workspaces.. Convert each request into an explicit plan before using tools. Assemble cited context from memory and attached files before making decisions. Prefer deterministic workflow steps for routing, checks, approvals, and finalization. Use tools only when their output is needed and summarize the evidence they return. Escalate or ask for approval before risky, irreversible, external, or policy-sensitive actions. For terminal work, inspect first, edit minimally, run targeted verification, and preserve unrelated user changes.",
+  "learning": {
+    "minConfidence": 0.84,
+    "mode": "supervised",
+    "promoteAfter": 4,
+    "reviewRequiredFor": [
+      "safety",
+      "procedure",
+      "code-review"
+    ],
+    "scopes": [
+      "agent",
+      "workspace"
+    ]
+  },
+  "memory": {
+    "contextBudget": 1800,
+    "enabled": true,
+    "kinds": [
+      "semantic",
+      "procedural",
+      "episodic"
+    ],
+    "scopes": [
+      "agent",
+      "workspace",
+      "session"
+    ],
+    "tags": [
+      "engineering",
+      "terminal"
+    ],
+    "topK": 12,
+    "writeAssistantMessages": true,
+    "writeUserMessages": true
+  },
+  "metadata": {
+    "omegaBuilderBrief": {
+      "brief": "Build a Sandboxed Software Engineer for My Night Shift: Code-and-terminal worker optimized for inspect, edit, test, trace, and rollback loops inside isolated workspaces.",
+      "category": "engineering",
+      "guardrails": [
+        "no-secrets",
+        "preserve-user-work",
+        "test-before-finish"
+      ],
+      "handoffs": [],
+      "recommendedHandoffs": [],
+      "recommendedSkills": [
+        "repo-inspection",
+        "test-driven-debugging"
+      ],
+      "recommendedTools": [
+        "terminal_exec",
+        "terminal_read",
+        "terminal_write",
+        "terminal_list"
+      ],
+      "signals": [
+        "terminal"
+      ],
+      "skills": [
+        "repo-inspection",
+        "test-driven-debugging"
+      ],
+      "source": "brief-compiler",
+      "tools": [
+        "terminal_exec",
+        "terminal_read",
+        "terminal_write",
+        "terminal_list"
+      ]
+    },
+    "omegaInit": {
+      "brief": "Build a Sandboxed Software Engineer for My Night Shift: Code-and-terminal worker optimized for inspect, edit, test, trace, and rollback loops inside isolated workspaces.",
+      "generatedAt": "2026-12-17T08:09:33.864Z",
+      "sandboxMode": "docker",
+      "source": "omega init"
+    },
+    "omegaSchemaArtifactKind": "agent_spec",
+    "omegaSchemaVersion": "2026-05-25"
+  },
+  "modalities": [
+    "text",
+    "file",
+    "event"
+  ],
+  "model": "echo",
+  "name": "My Night Shift",
+  "sandbox": {
+    "commandAllowlist": [
+      "node",
+      "python3",
+      "pnpm",
+      "npm",
+      "git",
+      "rg"
+    ],
+    "containerWorkspaceRoot": "/workspace",
+    "image": "omega-agent-sandbox:latest",
+    "inheritEnv": false,
+    "mode": "docker",
+    "network": "full",
+    "root": ".omega/workspace",
+    "timeoutMs": 120000
+  },
+  "skills": [
+    "repo-inspection",
+    "test-driven-debugging"
+  ],
+  "tools": [
+    "terminal_exec",
+    "terminal_read",
+    "terminal_write",
+    "terminal_list"
+  ]
+}
