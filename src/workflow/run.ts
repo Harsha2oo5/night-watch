@@ -438,6 +438,10 @@ export interface RunOptions {
   /** Replaceable in tests; defaults to `git rev-parse HEAD` in the target. */
   readBaseSha?: (repo: string) => Promise<string>;
   signal?: AbortSignal;
+  /** Asks the run to stop cleanly after the current superstep (it returns `waiting` and can be resumed). */
+  drain?: AbortSignal;
+  /** Replaceable in tests; defaults to `WORKFLOW_TOOLS`. */
+  tools?: readonly ToolDefinition[];
 }
 
 export interface RunResult {
@@ -459,8 +463,8 @@ export const WORKFLOW_TOOLS: readonly ToolDefinition[] = [
   writeReportTool,
 ] as unknown as readonly ToolDefinition[];
 
-export function registerTools(registry: Pick<ToolRegistry, "register">): void {
-  for (const definition of WORKFLOW_TOOLS) {
+export function registerTools(registry: Pick<ToolRegistry, "register">, tools: readonly ToolDefinition[] = WORKFLOW_TOOLS): void {
+  for (const definition of tools) {
     registry.register(definition);
   }
 }
@@ -536,7 +540,7 @@ function openSession(options: RunOptions, plan: SessionPlan): Session {
     logger,
     createProvider: options.createProvider,
   });
-  registerTools(models.runtime.tools);
+  registerTools(models.runtime.tools, options.tools);
   const runner = new AgentWorkflowRunner({
     runtime: models.runtime,
     agents: Object.values(loadAgents(options.config)),
@@ -559,8 +563,12 @@ function openSession(options: RunOptions, plan: SessionPlan): Session {
   return { runner, store: plan.store, logger };
 }
 
-function withSignal(input: AgentWorkflowRunInput, signal: AbortSignal | undefined): AgentWorkflowRunInput {
-  return signal === undefined ? input : { ...input, signal };
+function withSignals(input: AgentWorkflowRunInput, options: RunOptions): AgentWorkflowRunInput {
+  return {
+    ...input,
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+    ...(options.drain === undefined ? {} : { drain: options.drain }),
+  };
 }
 
 function messageOf(error: unknown): string {
@@ -602,7 +610,7 @@ export async function startRun(options: RunOptions): Promise<RunResult> {
   const plan: SessionPlan = { runId, workflow, input, store: openStore(options) };
   const session = openSession(options, plan);
   session.logger.log({ event: "RUN START", agent: "workflow", message: `${workflow.id} ${runId}` });
-  return settle(session, plan, () => session.runner.run(workflow, withSignal(input, options.signal)));
+  return settle(session, plan, () => session.runner.run(workflow, withSignals(input, options)));
 }
 
 function runIdOf(record: WorkflowRunRecord): string {
@@ -630,7 +638,7 @@ export async function resumeRun(runId: string, options: RunOptions): Promise<Run
     session,
     plan,
     () =>
-      session.runner.resume(workflow, withSignal(record.input, options.signal), {
+      session.runner.resume(workflow, withSignals(record.input, options), {
         checkpoint,
         previousSteps: record.run.steps,
         previousCheckpoints: record.run.checkpoints,
