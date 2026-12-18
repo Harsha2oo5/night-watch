@@ -216,6 +216,7 @@ describe("withMemory", () => {
       remember: (): never => {
         throw new Error("disk full");
       },
+      recall: () => [],
     };
     const [wrapped] = withMemory([flakyTester()], { memory: broken, repo: "shop", logger });
     const result = await run(wrapped as ToolDefinition, { jobId: "express@4.21.2", worktreePath: dir });

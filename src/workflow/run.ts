@@ -27,7 +27,7 @@ import { loadAgents } from "../agents/index.js";
 import type { NightWatchConfig } from "../core/config.js";
 import { loadLedger, type Ledger, type LedgerEntry } from "../core/ledger.js";
 import { createRunLogger, type LogEvent, type RunLogger } from "../core/log.js";
-import { recordToolOutcome, type TeamMemory } from "../core/memory.js";
+import { memoryLines, recordToolOutcome, withMemories, type TeamMemory } from "../core/memory.js";
 import { createModelRuntime, type Env } from "../core/runtime.js";
 import { fetchChangelogTool } from "../tools/changelog.js";
 import { writeReportTool } from "../tools/report.js";
@@ -490,34 +490,74 @@ function jobIdOf(input: unknown): string | undefined {
 }
 
 export interface MemoryToolDeps {
-  memory: Pick<TeamMemory, "remember">;
+  memory: Pick<TeamMemory, "remember" | "recall">;
   /** Name of the target repository, as it appears in a fact. */
   repo: string;
   logger: Pick<RunLogger, "log">;
 }
 
-/** The same tools, with the teaching ones remembering what their results show. The results are returned unchanged. */
+function warnMemory(deps: Pick<MemoryToolDeps, "logger">, message: string): void {
+  deps.logger.log({ event: "ERROR", agent: "memory", outcome: "WARNING", message });
+}
+
+/**
+ * Remembers what a teaching tool's result shows. The tester's result also carries the memories about
+ * the job's package (the flaky fact just recorded included), so the reviewer, whose input holds that
+ * result, sees them. A memory failure is logged and the result goes on as it is.
+ */
+function learnFrom(tool: string, input: unknown, result: unknown, deps: MemoryToolDeps): unknown {
+  const jobId = jobIdOf(input);
+  if (jobId === undefined) {
+    return result;
+  }
+  try {
+    const { pkg } = parseJobId(jobId);
+    recordToolOutcome(deps.memory, { tool, pkg, repo: deps.repo, result }, (message) => warnMemory(deps, message));
+    return tool === "run_tests" ? withMemories(result, memoryLines(deps.memory.recall(pkg))) : result;
+  } catch (error) {
+    warnMemory(deps, `could not use memory for job ${JSON.stringify(jobId)}: ${messageOf(error)}`);
+    return result;
+  }
+}
+
+/** The same tools, with the teaching ones learning from their results (see `learnFrom`). */
 export function withMemory(tools: readonly ToolDefinition[], deps: MemoryToolDeps): ToolDefinition[] {
-  const warn = (message: string): void => deps.logger.log({ event: "ERROR", agent: "memory", outcome: "WARNING", message });
   return tools.map((definition) => {
     if (!TEACHING_TOOLS.includes(definition.name)) {
       return definition;
     }
     const run = definition.execute as unknown as Execute;
-    const execute = async (input: unknown, ...rest: unknown[]): Promise<unknown> => {
-      const result = await Reflect.apply(run, definition, [input, ...rest]);
-      const jobId = jobIdOf(input);
-      if (jobId !== undefined) {
-        try {
-          recordToolOutcome(deps.memory, { tool: definition.name, pkg: parseJobId(jobId).pkg, repo: deps.repo, result }, warn);
-        } catch (error) {
-          warn(`could not read the job id ${JSON.stringify(jobId)}: ${messageOf(error)}`);
-        }
-      }
-      return result;
-    };
+    const execute = async (input: unknown, ...rest: unknown[]): Promise<unknown> =>
+      learnFrom(definition.name, input, await Reflect.apply(run, definition, [input, ...rest]), deps);
     return { ...definition, execute } as unknown as ToolDefinition;
   });
+}
+
+const JOB_NODE = "job";
+
+export interface MemoryHookDeps {
+  memory: Pick<TeamMemory, "recall">;
+  logger: Pick<RunLogger, "log">;
+}
+
+/**
+ * The `afterNode` hook of the job's input step: adds the memories about the job's package to the job, which
+ * is the Upgrader's input. A job that cannot be read, or a package nobody remembers anything about, passes unchanged.
+ */
+export function createMemoryHook(deps: MemoryHookDeps): AfterNode {
+  return (ctx, outcome) => {
+    if (ctx.node.id !== JOB_NODE) {
+      return undefined;
+    }
+    try {
+      const job = readJob(outcome.output);
+      const output = job === undefined ? outcome.output : withMemories(outcome.output, memoryLines(deps.memory.recall(job.pkg)));
+      return output === outcome.output ? undefined : { output: output as JsonObject };
+    } catch (error) {
+      warnMemory(deps, `could not recall memories for the upgrader: ${messageOf(error)}`);
+      return undefined;
+    }
+  };
 }
 
 function defaultRunId(now: Date = new Date()): string {
@@ -547,6 +587,19 @@ function createBaseShaSource(repo: string, read: (repo: string) => Promise<strin
   };
 }
 
+/** The first hook that replaces the output wins; each hook answers for its own step only. */
+function chainAfterNode(...hooks: (AfterNode | undefined)[]): AfterNode {
+  return async (ctx, outcome) => {
+    for (const hook of hooks) {
+      const replacement = await hook?.(ctx, outcome);
+      if (replacement !== undefined) {
+        return replacement;
+      }
+    }
+    return undefined;
+  };
+}
+
 function createStepHooks(options: RunOptions, ledger: Ledger, logger: RunLogger): WorkflowStepHooks {
   const baseSha = createBaseShaSource(options.config.targetRepo, options.readBaseSha ?? readBaseSha);
   return {
@@ -560,7 +613,10 @@ function createStepHooks(options: RunOptions, ledger: Ledger, logger: RunLogger)
         baseSha.remember(baseShaOf(result.content));
       }
     },
-    afterNode: createReviewerHook({ ledger, baseSha: () => baseSha.get(), logger }),
+    afterNode: chainAfterNode(
+      createReviewerHook({ ledger, baseSha: () => baseSha.get(), logger }),
+      options.memory === undefined ? undefined : createMemoryHook({ memory: options.memory, logger }),
+    ),
   };
 }
 

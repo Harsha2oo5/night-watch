@@ -208,6 +208,28 @@ export function recordToolOutcome(memory: Pick<TeamMemory, "remember">, outcome:
   }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Memories in an agent's input.
+// ---------------------------------------------------------------------------------------------
+
+/** One line per memory for an agent's input: the fact and the day it was noted. */
+export function memoryLines(facts: readonly MemoryFact[]): string[] {
+  return facts.map((fact) => `${fact.text} (noted ${fact.at.slice(0, 10)})`);
+}
+
+/**
+ * `output` with a `memories` list added: to its `content` when it is wrapped as `{ content }`, else to
+ * the output itself. Unchanged when there are no memories or the output is not an object.
+ */
+export function withMemories(output: unknown, lines: readonly string[]): unknown {
+  const record = asRecord(output);
+  if (lines.length === 0 || record === undefined) {
+    return output;
+  }
+  const content = "content" in record ? asRecord(record.content) : undefined;
+  return content === undefined ? { ...record, memories: [...lines] } : { ...record, content: { ...content, memories: [...lines] } };
+}
+
 /** Opens the team memory over `state/memory.json` (or the given file). */
 export function openTeamMemory(options: OpenMemoryOptions = {}): TeamMemory {
   const file = options.file ?? DEFAULT_MEMORY_FILE;
