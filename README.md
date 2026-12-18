@@ -84,3 +84,9 @@ Score: 82%
 - Operate: ready. Workflow/run trace receipt exists
 - Learn: ready. Learning signals remain supervised or explicitly disabled
 - Ship: needs_review. Development release record exists and production promotion remains gated
+
+## CI and code quality
+
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request targeting `main`. It checks out the full history, installs Node 22.18 with the npm cache, then runs `npm ci`, `npm run typecheck` and `npm run coverage`. The coverage run writes `coverage/lcov.info`, which the SonarQube Cloud scan (`SonarSource/sonarqube-scan-action`, pinned to a release tag) reads together with `sonar-project.properties`. The SonarQube Cloud quality gate decides whether the change is acceptable.
+
+Setup: add a `SONAR_TOKEN` repository secret (generated in SonarQube Cloud for the `harsha2oo5` organization). `GITHUB_TOKEN` is provided by GitHub Actions. The workflow only has `contents: read` and `pull-requests: read` permissions.
