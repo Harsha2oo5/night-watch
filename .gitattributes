@@ -1,0 +1,2 @@
+# Keep text files as LF in the repository and in working copies.
+* text=auto eol=lf
