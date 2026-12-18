@@ -1,0 +1,157 @@
+{
+  "id": "night-watch",
+  "name": "Night Watch",
+  "version": "1",
+  "description": "Scans a Node.js repository for outdated or vulnerable dependencies, tries each upgrade in its own isolated child run (upgrade, test, review), and writes a morning report.",
+  "entryNodeIds": ["input"],
+  "outputNodeId": "output",
+  "nodes": [
+    {
+      "id": "input",
+      "kind": "input",
+      "label": "Input",
+      "description": "The target, config and run id of this run."
+    },
+    {
+      "id": "scout",
+      "kind": "tool",
+      "label": "Scout",
+      "description": "npm outdated and npm audit in the sandbox, ranked, minus jobs already in the ledger.",
+      "config": {
+        "tool": "scan_dependencies",
+        "arguments": {}
+      }
+    },
+    {
+      "id": "any-jobs",
+      "kind": "decision",
+      "label": "Any jobs?",
+      "description": "Goes to the jobs map when the scan found at least one job, else straight to the reporter."
+    },
+    {
+      "id": "jobs",
+      "kind": "map",
+      "label": "Jobs",
+      "description": "One isolated, checkpointed child run per job: upgrader, tester, reviewer. Items run one at a time.",
+      "config": {
+        "inputFrom": "nodes.scout.content.jobs",
+        "childSession": "isolated",
+        "maxConcurrency": 1,
+        "workflow": {
+          "id": "night-watch-job",
+          "name": "Night Watch job",
+          "version": "1",
+          "description": "One upgrade job, from worktree to verdict.",
+          "entryNodeIds": ["job"],
+          "outputNodeId": "result",
+          "nodes": [
+            {
+              "id": "job",
+              "kind": "input",
+              "label": "Job",
+              "description": "One job from the scan: jobId, pkg, fromVersion, toVersion, jump, security."
+            },
+            {
+              "id": "upgrader",
+              "kind": "agent",
+              "label": "Upgrader",
+              "description": "Creates the worktree and branch, upgrades one package and summarizes the breaking changes.",
+              "config": {
+                "agentId": "night-watch-upgrader"
+              }
+            },
+            {
+              "id": "tester",
+              "kind": "tool",
+              "label": "Tester",
+              "description": "Docker: install, build, test. A failing test step is re-run once.",
+              "config": {
+                "tool": "run_tests",
+                "arguments": {
+                  "jobId": "{{input.jobId}}"
+                }
+              }
+            },
+            {
+              "id": "reviewer",
+              "kind": "agent",
+              "label": "Reviewer",
+              "description": "Verdict safe, review or broken, with a one-line reason. It has no tools and reads its input only.",
+              "config": {
+                "agentId": "night-watch-reviewer",
+                "input": {
+                  "job": "{{nodes.job}}",
+                  "upgrade": "{{nodes.upgrader.content}}",
+                  "tests": "{{nodes.tester.content}}"
+                }
+              }
+            },
+            {
+              "id": "result",
+              "kind": "output",
+              "label": "Job result",
+              "description": "The job, the upgrade summary, the test result and the review, for the reporter.",
+              "config": {
+                "input": {
+                  "job": "{{nodes.job}}",
+                  "upgrade": "{{nodes.upgrader.content}}",
+                  "tests": "{{nodes.tester.content}}",
+                  "review": "{{nodes.reviewer.content}}"
+                }
+              }
+            }
+          ],
+          "edges": [
+            { "id": "job-upgrader", "source": "job", "target": "upgrader", "kind": "next" },
+            { "id": "upgrader-tester", "source": "upgrader", "target": "tester", "kind": "next" },
+            { "id": "tester-reviewer", "source": "tester", "target": "reviewer", "kind": "next" },
+            { "id": "reviewer-result", "source": "reviewer", "target": "result", "kind": "next" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "reporter",
+      "kind": "agent",
+      "label": "Reporter",
+      "description": "Writes the morning report. With no jobs it writes a nothing-to-do report.",
+      "config": {
+        "agentId": "night-watch-reporter",
+        "input": {
+          "runId": "{{input.runId}}",
+          "scan": "{{nodes.scout.content}}",
+          "jobs": "{{nodes.jobs}}"
+        }
+      }
+    },
+    {
+      "id": "output",
+      "kind": "output",
+      "label": "Output",
+      "description": "The report path and notes.",
+      "config": {
+        "inputFrom": "nodes.reporter"
+      }
+    }
+  ],
+  "edges": [
+    { "id": "input-scout", "source": "input", "target": "scout", "kind": "next" },
+    { "id": "scout-any-jobs", "source": "scout", "target": "any-jobs", "kind": "next" },
+    {
+      "id": "any-jobs-jobs",
+      "source": "any-jobs",
+      "target": "jobs",
+      "kind": "branch",
+      "label": "yes",
+      "condition": { "path": "output.content.jobs.0", "exists": true }
+    },
+    { "id": "any-jobs-reporter", "source": "any-jobs", "target": "reporter", "kind": "fallback", "label": "no" },
+    { "id": "jobs-reporter", "source": "jobs", "target": "reporter", "kind": "next" },
+    { "id": "reporter-output", "source": "reporter", "target": "output", "kind": "next" }
+  ],
+  "metadata": {
+    "source": "docs/ARCHITECTURE.md section 2",
+    "omegaSchemaVersion": "2026-05-25",
+    "omegaSchemaArtifactKind": "workflow"
+  }
+}
