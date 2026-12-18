@@ -10,7 +10,7 @@ import { loadLedger, type LedgerEntry } from "./core/ledger.js";
 import { createRunLogger, type RunLogger } from "./core/log.js";
 import { openTeamMemory, type TeamMemory } from "./core/memory.js";
 import { installShutdown } from "./core/shutdown.js";
-import { writeReport, type ReportJob } from "./tools/report.js";
+import { writeMorningReport, type ReportJob } from "./tools/report.js";
 import {
   DEFAULT_STORE_FILE,
   findUnfinishedRun,
@@ -232,6 +232,36 @@ export interface FinalReportOptions {
   now?: () => number;
   /** The team memory of the shift: its notes become the report's "What the team remembered" section. */
   memory?: Pick<TeamMemory, "notes">;
+  /** What the supervisor counted during the shift: resumes and the run left for the next night. */
+  stats?: () => ShiftStats;
+}
+
+export interface ShiftStats {
+  resumes: number;
+  /** Runs that stopped before they finished and wait for the next night. */
+  unfinished: number;
+}
+
+/** Wraps a runner so the shift can report how often it resumed and whether a run was left unfinished. */
+export function trackRunner(runner: ShiftRunner): { runner: ShiftRunner; stats: () => ShiftStats } {
+  let resumes = 0;
+  let lastStatus: string | undefined;
+  const finished = async (run: Promise<FinishedRun>): Promise<FinishedRun> => {
+    const result = await run;
+    lastStatus = result.status;
+    return result;
+  };
+  return {
+    runner: {
+      findUnfinished: () => runner.findUnfinished(),
+      start: () => finished(runner.start()),
+      resume: (recordId) => {
+        resumes += 1;
+        return finished(runner.resume(recordId));
+      },
+    },
+    stats: () => ({ resumes, unfinished: lastStatus === undefined || lastStatus === "succeeded" ? 0 : 1 }),
+  };
 }
 
 function reportJobOf(entry: LedgerEntry): ReportJob {
@@ -246,10 +276,10 @@ function reportJobOf(entry: LedgerEntry): ReportJob {
   };
 }
 
-/** Writes the morning report of the whole shift from the ledger; returns the note for SHIFT END. */
+/** Writes reports/morning-<date>.md for the whole shift from the ledger; returns the note for SHIFT END. */
 export function createFinalReport(options: FinalReportOptions): () => string {
   const now = options.now ?? Date.now;
-  const { memory } = options;
+  const { memory, stats } = options;
   return () => {
     const ledger = loadLedger(options.ledgerFile === undefined ? {} : { file: options.ledgerFile });
     const since = new Date(options.startedAt).toISOString();
@@ -258,11 +288,19 @@ export function createFinalReport(options: FinalReportOptions): () => string {
       .filter((entry) => entry.finishedAt >= since)
       .map(reportJobOf);
     const skipped = jobs.filter((job) => job.verdict === "skipped").length;
-    const result = writeReport(
+    const counted = stats?.() ?? { resumes: undefined, unfinished: 0 };
+    const result = writeMorningReport(
       {
         runId: options.runId,
+        date: new Date(now()).toISOString().slice(0, 10),
         jobs,
-        summary: { jobsDone: jobs.length - skipped, unfinished: 0, skipped, durationMs: now() - options.startedAt },
+        summary: {
+          jobsDone: jobs.length - skipped,
+          unfinished: counted.unfinished,
+          skipped,
+          durationMs: now() - options.startedAt,
+          ...(counted.resumes === undefined ? {} : { resumes: counted.resumes }),
+        },
       },
       {
         ...(options.reportsDir === undefined ? {} : { reportsDir: options.reportsDir }),
@@ -283,13 +321,14 @@ async function main(): Promise<void> {
   const logger = createRunLogger({ runId });
   const shutdown = installShutdown({ logger });
   const memory = openTeamMemory();
+  const tracked = trackRunner(createRunner({ config, drain: shutdown.drain, memory }));
   console.log(`night-watch shift: logging to ${logger.logPath} (Ctrl+C stops safely)`);
   const result = await runShift({
     config,
     logger,
     drain: shutdown.drain,
-    runner: createRunner({ config, drain: shutdown.drain, memory }),
-    writeFinalReport: createFinalReport({ runId, startedAt: Date.now(), memory }),
+    runner: tracked.runner,
+    writeFinalReport: createFinalReport({ runId, startedAt: Date.now(), memory, stats: tracked.stats }),
   });
   if (result.reason === "stopped") {
     shutdown.finish();

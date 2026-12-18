@@ -9,6 +9,7 @@ import { installShutdown } from "../src/core/shutdown.js";
 import {
   HEARTBEAT_MS,
   createFinalReport,
+  trackRunner,
   createRunner,
   runShift,
   sleepUnlessAborted,
@@ -341,9 +342,31 @@ describe("final report", () => {
     expect(text).toContain("lodash");
     expect(text).toContain("@scope/pkg");
     expect(text).not.toContain("old");
-    expect(text).toContain("Jobs done: 1");
-    expect(text).toContain("Skipped: 1");
-    expect(text).toContain("Duration: 2h 0m");
+    expect(path.basename(file)).toBe("morning-2026-12-18.md");
+    expect(text).toContain("- Jobs: 1 done, 1 skipped");
+    expect(text).toContain("- Shift length: 2h 0m");
+    expect(text).toContain("- Resumes: not tracked");
+  });
+
+  it("reports the resumes and the run left for tomorrow that the supervisor counted", async () => {
+    dir = mkdtempSync(path.join(tmpdir(), "shift-report-"));
+    const runner = {
+      findUnfinished: vi.fn().mockResolvedValueOnce({ recordId: "rec-1", runId: "r1", node: "n", step: "superstep 2" }).mockResolvedValue(undefined),
+      start: vi.fn().mockResolvedValue({ runId: "r2", status: "waiting" }),
+      resume: vi.fn().mockResolvedValue({ runId: "r1", status: "succeeded" }),
+    };
+    const tracked = trackRunner(runner as unknown as ShiftRunner);
+    expect(tracked.stats()).toEqual({ resumes: 0, unfinished: 0 });
+    expect((await tracked.runner.findUnfinished())?.recordId).toBe("rec-1");
+    await tracked.runner.resume("rec-1");
+    expect(tracked.stats()).toEqual({ resumes: 1, unfinished: 0 });
+    await tracked.runner.start();
+    expect(tracked.stats()).toEqual({ resumes: 1, unfinished: 1 });
+
+    const write = createFinalReport({ runId: "s", startedAt: Date.now(), ledgerFile: path.join(dir, "l.json"), reportsDir: path.join(dir, "r"), stats: tracked.stats });
+    const text = readFileSync(write().replace("report ", ""), "utf8");
+    expect(text).toContain("- Resumes: 1");
+    expect(text).toContain("- Unfinished jobs carried to the next night: 1");
   });
 });
 
