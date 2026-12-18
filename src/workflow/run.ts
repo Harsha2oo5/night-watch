@@ -27,13 +27,14 @@ import { loadAgents } from "../agents/index.js";
 import type { NightWatchConfig } from "../core/config.js";
 import { loadLedger, type Ledger, type LedgerEntry } from "../core/ledger.js";
 import { createRunLogger, type LogEvent, type RunLogger } from "../core/log.js";
+import { recordToolOutcome, type TeamMemory } from "../core/memory.js";
 import { createModelRuntime, type Env } from "../core/runtime.js";
 import { fetchChangelogTool } from "../tools/changelog.js";
 import { writeReportTool } from "../tools/report.js";
 import { readBaseSha, scanDependenciesTool, SEVERITIES, type ScanJob, type SecurityInfo } from "../tools/scan.js";
 import { runTestsTool, type TestResultKind } from "../tools/tester.js";
 import { applyUpgradeTool } from "../tools/upgrade.js";
-import { branchName, prepareWorktreeTool } from "../tools/worktree.js";
+import { branchName, parseJobId, prepareWorktreeTool } from "../tools/worktree.js";
 import {
   enforceVerdict,
   preVerdict,
@@ -442,6 +443,8 @@ export interface RunOptions {
   drain?: AbortSignal;
   /** Replaceable in tests; defaults to `WORKFLOW_TOOLS`. */
   tools?: readonly ToolDefinition[];
+  /** What the team remembered: facts are recorded from tool results. Off when absent. */
+  memory?: TeamMemory;
 }
 
 export interface RunResult {
@@ -471,6 +474,50 @@ export function registerTools(registry: Pick<ToolRegistry, "register">, tools: r
 
 export function loadWorkflow(file: string = WORKFLOW_FILE): AgentWorkflow {
   return JSON.parse(readFileSync(file, "utf8")) as AgentWorkflow;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Team memory: facts are recorded from the results of the tools that teach them.
+// ---------------------------------------------------------------------------------------------
+
+type Execute = (input: unknown, ...rest: unknown[]) => unknown;
+
+/** Tools whose results can teach the team something. */
+const TEACHING_TOOLS: readonly string[] = ["run_tests", "apply_upgrade"];
+
+function jobIdOf(input: unknown): string | undefined {
+  return isRecord(input) ? text(input, "jobId") : undefined;
+}
+
+export interface MemoryToolDeps {
+  memory: Pick<TeamMemory, "remember">;
+  /** Name of the target repository, as it appears in a fact. */
+  repo: string;
+  logger: Pick<RunLogger, "log">;
+}
+
+/** The same tools, with the teaching ones remembering what their results show. The results are returned unchanged. */
+export function withMemory(tools: readonly ToolDefinition[], deps: MemoryToolDeps): ToolDefinition[] {
+  const warn = (message: string): void => deps.logger.log({ event: "ERROR", agent: "memory", outcome: "WARNING", message });
+  return tools.map((definition) => {
+    if (!TEACHING_TOOLS.includes(definition.name)) {
+      return definition;
+    }
+    const run = definition.execute as unknown as Execute;
+    const execute = async (input: unknown, ...rest: unknown[]): Promise<unknown> => {
+      const result = await Reflect.apply(run, definition, [input, ...rest]);
+      const jobId = jobIdOf(input);
+      if (jobId !== undefined) {
+        try {
+          recordToolOutcome(deps.memory, { tool: definition.name, pkg: parseJobId(jobId).pkg, repo: deps.repo, result }, warn);
+        } catch (error) {
+          warn(`could not read the job id ${JSON.stringify(jobId)}: ${messageOf(error)}`);
+        }
+      }
+      return result;
+    };
+    return { ...definition, execute } as unknown as ToolDefinition;
+  });
 }
 
 function defaultRunId(now: Date = new Date()): string {
@@ -540,7 +587,15 @@ function openSession(options: RunOptions, plan: SessionPlan): Session {
     logger,
     createProvider: options.createProvider,
   });
-  registerTools(models.runtime.tools, options.tools);
+  const tools =
+    options.memory === undefined
+      ? options.tools
+      : withMemory(options.tools ?? WORKFLOW_TOOLS, {
+          memory: options.memory,
+          repo: path.basename(options.config.targetRepo),
+          logger,
+        });
+  registerTools(models.runtime.tools, tools);
   const runner = new AgentWorkflowRunner({
     runtime: models.runtime,
     agents: Object.values(loadAgents(options.config)),

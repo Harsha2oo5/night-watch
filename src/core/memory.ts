@@ -128,6 +128,86 @@ function newestFirst(facts: readonly MemoryFact[]): MemoryFact[] {
     .map((entry) => entry.fact);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Facts from tool results.
+// ---------------------------------------------------------------------------------------------
+
+/** A tool call that finished: the tool's name, the package of its job, the target repo's name and the tool's result. */
+export interface ToolOutcome {
+  tool: string;
+  pkg: string;
+  repo: string;
+  result: unknown;
+}
+
+/** The npm package a `peer <name>@<range> from <package>` line of an ERESOLVE report names; linear: it starts only at `peer`. */
+const PEER_LINE = /\bpeer\s+((?:@[\w.~-]+\/)?[\w.~-]+)@/;
+
+/** The peer dependency npm's ERESOLVE output says needs another version, or undefined when it names none. */
+export function parsePeer(output: string): string | undefined {
+  return PEER_LINE.exec(output)?.[1];
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  let parsed = value;
+  if (typeof parsed === "string") {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch {
+      return undefined;
+    }
+  }
+  return isObject(parsed) ? parsed : undefined;
+}
+
+/** A tool result, or the `content` of one wrapped as `{ content }` (JSON text is parsed). */
+function resultOf(output: unknown): Record<string, unknown> | undefined {
+  const record = asRecord(output);
+  return record !== undefined && "content" in record ? (asRecord(record.content) ?? record) : record;
+}
+
+function peerFact(pkg: string, reason: string): NewFact {
+  const peer = parsePeer(reason);
+  const text =
+    peer === undefined
+      ? `${pkg} hit a peer dependency conflict (ERESOLVE); npm did not name the peer`
+      : `${pkg} needs a peer upgrade of ${peer}`;
+  return { package: pkg, kind: "peer", text };
+}
+
+/**
+ * The fact a tool result teaches, or undefined when it teaches none: `run_tests` returning `flaky`,
+ * or `apply_upgrade` skipping on a peer conflict (ERESOLVE).
+ */
+export function factFromToolResult(outcome: ToolOutcome): NewFact | undefined {
+  const result = resultOf(outcome.result);
+  if (result === undefined) {
+    return undefined;
+  }
+  if (outcome.tool === "run_tests" && result.result === "flaky") {
+    return { package: outcome.pkg, kind: "flaky", text: `${outcome.pkg}: tests are flaky in ${outcome.repo}` };
+  }
+  if (outcome.tool === "apply_upgrade" && result.skipped === true && typeof result.reason === "string" && result.reason.includes("ERESOLVE")) {
+    return peerFact(outcome.pkg, result.reason);
+  }
+  return undefined;
+}
+
+/**
+ * Remembers what a finished tool call taught. Memory is a convenience: a failure to store a fact is
+ * reported to `onError` and never reaches the job.
+ */
+export function recordToolOutcome(memory: Pick<TeamMemory, "remember">, outcome: ToolOutcome, onError: (message: string) => void): void {
+  try {
+    const fact = factFromToolResult(outcome);
+    if (fact !== undefined) {
+      memory.remember(fact);
+    }
+  } catch (error) {
+    onError(`could not remember a fact about ${outcome.pkg}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 /** Opens the team memory over `state/memory.json` (or the given file). */
 export function openTeamMemory(options: OpenMemoryOptions = {}): TeamMemory {
   const file = options.file ?? DEFAULT_MEMORY_FILE;
