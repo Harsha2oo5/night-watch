@@ -62,6 +62,7 @@ export interface Harness {
   repo: string;
   config: NightWatchConfig;
   store: RunStore;
+  storeFile: string;
   ledgerFile: string;
   reportsDir: string;
   logDir: string;
@@ -291,7 +292,8 @@ export function createHarness(options: HarnessOptions = {}): Harness {
   const reportsDir = path.join(dir, "reports");
   const logDir = path.join(dir, "runs");
   const reportFile = (): string => path.join(reportsDir, `${REPORT_DATE}-${RUN_NAME}.md`);
-  const store = new FileWorkflowRunStore(path.join(dir, "state", "workflow-runs.json")) as RunStore;
+  const storeFile = path.join(dir, "state", "workflow-runs.json");
+  const store = new FileWorkflowRunStore(storeFile) as RunStore;
   const tools = stubTools(dir, config, calls, options);
 
   return {
@@ -299,6 +301,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     repo,
     config,
     store,
+    storeFile,
     ledgerFile,
     reportsDir,
     logDir,
