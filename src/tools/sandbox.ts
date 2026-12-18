@@ -3,6 +3,7 @@
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
+import { tool } from "@future-agi/omega-core";
 import { redact } from "../core/redact.js";
 
 export const SANDBOX_IMAGE = "node:22";
@@ -94,13 +95,13 @@ export const TAIL_LINES = 200;
 /** Exit code reported when docker itself could not be started or the run timed out. */
 export const EXIT_NOT_RUN = -1;
 
-export interface SandboxResult {
+export type SandboxResult = {
   exitCode: number;
   durationMs: number;
   timedOut: boolean;
   stdoutTail: string;
   stderrTail: string;
-}
+};
 
 /** The part of `child_process.spawn` the runner uses, so tests can replace it. */
 export type SpawnFn = (command: string, args: string[]) => ChildProcess;
@@ -217,3 +218,58 @@ export async function runInSandbox(
     stderrTail: redact(stderr.toString()),
   };
 }
+
+export const MIN_TIMEOUT_MS = 1_000;
+export const MAX_TIMEOUT_MS = 3_600_000;
+
+type RunInSandboxInput = {
+  worktreePath: string;
+  command: string;
+  timeoutMs: number;
+};
+
+/**
+ * The Omega tool the Tester node uses. Risk is medium: it runs arbitrary commands, but
+ * only inside a throwaway container with no secrets, limited resources and one mounted
+ * worktree. It is not destructive: it changes nothing outside that worktree.
+ */
+export const runInSandboxTool = tool<RunInSandboxInput, SandboxResult>({
+  name: "run_in_sandbox",
+  description:
+    "Run a shell command in a throwaway Docker container (node:22) with the job's git worktree " +
+    "mounted at /work. Returns the exit code, duration, whether it timed out, and the last 200 " +
+    "lines of stdout and stderr.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      worktreePath: {
+        type: "string",
+        minLength: 1,
+        description: "Absolute host path of the job's git worktree.",
+      },
+      command: {
+        type: "string",
+        minLength: 1,
+        description: "Shell command to run in the container, for example `npm ci`.",
+      },
+      timeoutMs: {
+        type: "integer",
+        minimum: MIN_TIMEOUT_MS,
+        maximum: MAX_TIMEOUT_MS,
+        description: "Kill the container after this many milliseconds.",
+      },
+    },
+    required: ["worktreePath", "command", "timeoutMs"],
+    additionalProperties: false,
+  },
+  annotations: {
+    title: "Run a command in the Docker sandbox",
+    risk: "medium",
+    destructive: false,
+    readOnly: false,
+    idempotent: true,
+    openWorld: true,
+  },
+  execute: async ({ worktreePath, command, timeoutMs }) =>
+    runInSandbox(worktreePath, command, timeoutMs),
+});
