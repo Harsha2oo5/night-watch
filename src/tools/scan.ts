@@ -2,18 +2,26 @@
 // them into a ranked list of upgrade jobs. Everything that interprets data is a small
 // pure function (parse, merge, rank, filter) so it is tested without Docker; only the
 // thin wrapper at the bottom runs commands.
+import { execFile } from "node:child_process";
+import path from "node:path";
+import { promisify } from "node:util";
+import { tool } from "@future-agi/omega-core";
+import { loadConfig } from "../core/config.js";
+import { loadLedger } from "../core/ledger.js";
+import { runInSandbox, type SandboxResult } from "./sandbox.js";
 import { classifyJump, type Jump } from "./semver.js";
 
 export const SEVERITIES = ["critical", "high", "moderate", "low"] as const;
 export type Severity = (typeof SEVERITIES)[number];
 
-export interface SecurityInfo {
+// `type` rather than `interface`: the tool result must be plain JSON, which an interface is not.
+export type SecurityInfo = {
   severity: Severity;
   /** Advisory ids (GHSA-...) behind the severity, sorted. May be empty. */
   advisoryIds: string[];
-}
+};
 
-export interface ScanJob {
+export type ScanJob = {
   /** `<pkg>@<toVersion>`, the key used by the ledger. */
   jobId: string;
   pkg: string;
@@ -21,7 +29,7 @@ export interface ScanJob {
   toVersion: string;
   jump: Jump;
   security: SecurityInfo | null;
-}
+};
 
 /** One package from `npm outdated --json`. */
 export interface OutdatedPackage {
@@ -318,3 +326,231 @@ export function planJobs(input: {
     warnings: merged.warnings,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Running the commands (thin wrapper around the pure functions above)
+// ---------------------------------------------------------------------------
+
+export const SCAN_TIMEOUT_MS = 300_000;
+
+// The sandbox keeps only the last 200 lines of output and redacts anything that looks
+// like `name: value` with a secret-sounding name (a package called "keyv" or
+// "jsonwebtoken" would be cut out of the JSON). Encoding the JSON as one base64 line
+// avoids both. Padding is dropped because `=` is the one character the redactor can
+// match; Node decodes unpadded base64. The pipeline exits with the last command's
+// status, so npm's exit code 1 ("something is outdated or vulnerable") is not an error.
+export const OUTDATED_COMMAND = "npm outdated --json | base64 -w0 | tr -d '='";
+export const AUDIT_COMMAND = "npm audit --json | base64 -w0 | tr -d '='";
+
+export type SandboxFn = (
+  worktreePath: string,
+  command: string,
+  timeoutMs: number,
+) => Promise<SandboxResult>;
+
+export type ReadBaseShaFn = (repo: string) => Promise<string>;
+
+const BASE64 = /^[A-Za-z0-9+/]+$/;
+const GIT_SHA = /^[0-9a-f]{40,64}$/;
+const MAX_STDERR_CHARS = 300;
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function lastLine(text: string): string {
+  const lines = text.split(/\r?\n/).filter((line) => line.trim() !== "");
+  return (lines.at(-1) ?? "").slice(0, MAX_STDERR_CHARS);
+}
+
+/** Turns a sandbox result into the JSON text the npm command printed, or says why there is none. */
+export function decodeNpmOutput(
+  result: Pick<SandboxResult, "exitCode" | "timedOut" | "stdoutTail" | "stderrTail">,
+  label: string,
+): Parsed<string> {
+  if (result.timedOut) {
+    return { ok: false, error: `${label} timed out` };
+  }
+  const encoded = result.stdoutTail.trim();
+  if (encoded === "") {
+    const detail = lastLine(result.stderrTail);
+    const suffix = detail === "" ? "" : `: ${detail}`;
+    return { ok: false, error: `${label} produced no output (exit code ${result.exitCode})${suffix}` };
+  }
+  if (!BASE64.test(encoded)) {
+    return { ok: false, error: `${label} output was not the expected encoded JSON` };
+  }
+  return { ok: true, value: Buffer.from(encoded, "base64").toString("utf8") };
+}
+
+const execFileAsync = promisify(execFile);
+
+/** The commit the target repository is on (`git rev-parse HEAD`). Throws when it cannot be read. */
+export async function readBaseSha(repo: string): Promise<string> {
+  const { stdout } = await execFileAsync("git", ["-C", repo, "rev-parse", "HEAD"], {
+    windowsHide: true,
+  });
+  const sha = stdout.trim();
+  if (!GIT_SHA.test(sha)) {
+    throw new Error(`git rev-parse HEAD gave an unexpected answer: ${JSON.stringify(sha)}`);
+  }
+  return sha;
+}
+
+export interface ScanOptions {
+  /** Absolute path of the target repository (a relative one is resolved against the cwd). */
+  targetRepo: string;
+  /** `maxJobsPerRun` from the config. */
+  maxJobs: number;
+  /** The ledger of finished jobs. */
+  ledger: FinishedLookup;
+  /** Replaceable in tests; defaults to the Docker sandbox. */
+  sandbox?: SandboxFn | undefined;
+  /** Replaceable in tests; defaults to `git rev-parse HEAD`. */
+  readBaseSha?: ReadBaseShaFn | undefined;
+}
+
+export type ScanResult =
+  | {
+      ok: true;
+      baseSha: string;
+      /** Ranked, not yet finished, at most `maxJobs`. */
+      jobs: ScanJob[];
+      /** Jobs found before the ledger filter and the cap. */
+      candidates: number;
+      alreadyDone: number;
+      cutByCap: number;
+      warnings: string[];
+    }
+  | { ok: false; error: string };
+
+async function runNpmJson<T>(
+  sandbox: SandboxFn,
+  repo: string,
+  command: string,
+  label: string,
+  parse: (text: string) => Parsed<T>,
+): Promise<Parsed<T>> {
+  const text = decodeNpmOutput(await sandbox(repo, command, SCAN_TIMEOUT_MS), label);
+  return text.ok ? parse(text.value) : text;
+}
+
+async function runScan(options: ScanOptions): Promise<ScanResult> {
+  const repo = path.resolve(options.targetRepo);
+  const sandbox = options.sandbox ?? runInSandbox;
+  const baseSha = await (options.readBaseSha ?? readBaseSha)(repo);
+
+  const outdated = await runNpmJson(sandbox, repo, OUTDATED_COMMAND, "npm outdated", parseOutdated);
+  if (!outdated.ok) {
+    return outdated;
+  }
+  const audit = await runNpmJson(sandbox, repo, AUDIT_COMMAND, "npm audit", parseAudit);
+  if (!audit.ok) {
+    return audit;
+  }
+  const plan = planJobs({
+    outdated: outdated.value.packages,
+    audit: audit.value,
+    baseSha,
+    ledger: options.ledger,
+    maxJobs: options.maxJobs,
+  });
+  return { ok: true, baseSha, ...plan, warnings: [...outdated.value.warnings, ...plan.warnings] };
+}
+
+/**
+ * Runs `npm outdated` and `npm audit` in the target repository (in the sandbox) and
+ * returns the ranked job list. Never throws: bad input, a failed command or an
+ * unreadable repository come back as `{ ok: false, error }`.
+ */
+export async function scanDependencies(options: ScanOptions): Promise<ScanResult> {
+  try {
+    return await runScan(options);
+  } catch (error) {
+    return { ok: false, error: `scan failed: ${messageOf(error)}` };
+  }
+}
+
+type ScanToolInput = {
+  targetRepo?: string;
+  maxJobs?: number;
+};
+
+export interface ScanToolDeps {
+  /** Where the defaults for `targetRepo` and `maxJobs` come from; defaults to night-watch.config.json. */
+  loadSettings?: () => { targetRepo: string; maxJobsPerRun: number };
+  /** Opens the ledger; defaults to `state/ledger.json`. */
+  openLedger?: () => FinishedLookup;
+  sandbox?: SandboxFn;
+  readBaseSha?: ReadBaseShaFn;
+}
+
+function resolveSettings(
+  input: ScanToolInput,
+  loadSettings: NonNullable<ScanToolDeps["loadSettings"]>,
+): { targetRepo: string; maxJobs: number } {
+  if (input.targetRepo !== undefined && input.maxJobs !== undefined) {
+    return { targetRepo: input.targetRepo, maxJobs: input.maxJobs };
+  }
+  const config = loadSettings();
+  return {
+    targetRepo: input.targetRepo ?? config.targetRepo,
+    maxJobs: input.maxJobs ?? config.maxJobsPerRun,
+  };
+}
+
+/** Builds the Omega tool; the dependencies are replaceable so tests need no Docker, config or ledger file. */
+export function createScanTool(deps: ScanToolDeps = {}) {
+  const loadSettings = deps.loadSettings ?? (() => loadConfig());
+  const openLedger = deps.openLedger ?? (() => loadLedger());
+  return tool<ScanToolInput, ScanResult>({
+    name: "scan_dependencies",
+    description:
+      "Scout: run `npm outdated --json` and `npm audit --json` in the target repository (inside " +
+      "the Docker sandbox) and return the ranked upgrade jobs: security severity first, then " +
+      "patch, minor, major. Jobs already in the ledger for the repository's current commit are " +
+      "left out and the list is capped at maxJobsPerRun. Returns { ok: false, error } instead of " +
+      "throwing when a command or its output is unusable.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        targetRepo: {
+          type: "string",
+          minLength: 1,
+          description: "Absolute path of the target repository. Defaults to targetRepo in the config.",
+        },
+        maxJobs: {
+          type: "integer",
+          minimum: 1,
+          description: "Most jobs to return. Defaults to maxJobsPerRun in the config.",
+        },
+      },
+      additionalProperties: false,
+    },
+    annotations: {
+      title: "Scan the target repository for outdated and vulnerable dependencies",
+      risk: "low",
+      destructive: false,
+      readOnly: false,
+      idempotent: true,
+      openWorld: true,
+    },
+    execute: async (input) => {
+      try {
+        const { targetRepo, maxJobs } = resolveSettings(input, loadSettings);
+        return await scanDependencies({
+          targetRepo,
+          maxJobs,
+          ledger: openLedger(),
+          sandbox: deps.sandbox,
+          readBaseSha: deps.readBaseSha,
+        });
+      } catch (error) {
+        return { ok: false, error: `scan failed: ${messageOf(error)}` };
+      }
+    },
+  });
+}
+
+/** The tool the Scout node uses. */
+export const scanDependenciesTool = createScanTool();
