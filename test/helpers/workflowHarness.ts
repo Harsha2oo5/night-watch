@@ -29,6 +29,13 @@ export const REPORT_DATE = "2026-12-18";
 export const EXPRESS = "express@5.1.0";
 export const LODASH = "lodash@4.17.21";
 
+/** A fake `npm outdated` with three patch upgrades, for runs that need three jobs. */
+export const THREE_JOBS = {
+  express: { current: "4.19.0", wanted: "4.21.2", latest: "4.21.2" },
+  lodash: { current: "4.17.20", wanted: "4.17.21", latest: "4.17.21" },
+  zod: { current: "3.23.0", wanted: "3.23.8", latest: "3.23.8" },
+};
+
 /** Packages the fake `npm outdated` lists: a major jump and a patch with a security fix. */
 const OUTDATED = {
   express: { current: "4.19.0", wanted: "4.21.2", latest: "5.1.0" },
@@ -57,6 +64,12 @@ export interface HarnessOptions {
   outdated?: Record<string, unknown>;
   /** Called on every tester sandbox run, e.g. to stop the run while the jobs are running. */
   onTestStep?: (calls: Calls) => void | Promise<void>;
+  /** Called with each `<kind>:<jobId>` event as it is recorded in `calls.events` (the plug-test demo journals them). */
+  onEvent?: (event: string) => void;
+  /** Use this folder instead of a new temp folder, so a second process can open the same state. */
+  dir?: string;
+  /** Key of the encrypted run store (base64, 32 bytes). Random when absent; a second process must use the same one. */
+  storeKey?: string;
 }
 
 export interface Harness {
@@ -95,8 +108,12 @@ function worktreeOf(dir: string, jobId: string): string {
 function stubTools(dir: string, config: NightWatchConfig, calls: Calls, options: HarnessOptions): readonly ToolDefinition[] {
   const ledgerFile = path.join(dir, "state", "ledger.json");
   const outdated = options.outdated ?? OUTDATED;
-  // Jobs run one at a time, so the job of a tester step is the one whose worktree was prepared last.
+  // Jobs run one at a time: the job of a tester step is the one whose worktree was prepared last, or the tester's own.
   let currentJob = "none";
+  const record = (event: string): void => {
+    calls.events.push(event);
+    options.onEvent?.(event);
+  };
   const scan = createScanTool({
     loadSettings: () => ({ targetRepo: config.targetRepo, maxJobsPerRun: config.maxJobsPerRun }),
     openLedger: () => loadLedger({ file: ledgerFile }),
@@ -122,7 +139,7 @@ function stubTools(dir: string, config: NightWatchConfig, calls: Calls, options:
     execute: ({ jobId }) => {
       calls.worktree += 1;
       currentJob = jobId;
-      calls.events.push(`worktree:${jobId}`);
+      record(`worktree:${jobId}`);
       return Promise.resolve({ worktreePath: worktreeOf(dir, jobId), branch: branchName(jobId), baseSha: SHA });
     },
   });
@@ -138,7 +155,7 @@ function stubTools(dir: string, config: NightWatchConfig, calls: Calls, options:
     annotations: { title: "Upgrade one package (stub)", ...ANNOTATIONS },
     execute: ({ jobId }) => {
       calls.upgrade += 1;
-      calls.events.push(`upgrade:${jobId}`);
+      record(`upgrade:${jobId}`);
       return Promise.resolve({ ok: true, commit: "c0ffee", message: `night-watch: ${jobId}` });
     },
   });
@@ -167,19 +184,27 @@ function stubTools(dir: string, config: NightWatchConfig, calls: Calls, options:
   });
   const tests = createTesterTool({
     resetWorktree: () => {
-      calls.events.push(`reset:${currentJob}`);
+      record(`reset:${currentJob}`);
       return Promise.resolve();
     },
     loadSettings: () => ({ commands: config.commands, retryFlakyOnce: config.retryFlakyOnce }),
     sandbox: async () => {
       calls.testSteps += 1;
-      calls.events.push(`test:${currentJob}`);
+      record(`test:${currentJob}`);
       await options.onTestStep?.(calls);
       return sandboxResult("ok");
     },
   });
   const report = createReportTool({ reportsDir: path.join(dir, "reports"), now: () => new Date(`${REPORT_DATE}T03:00:00Z`) });
-  return [scan, worktree, upgrade, changelog, tests, report] as unknown as readonly ToolDefinition[];
+  // A resumed job skips its worktree step, so the tester names its own job.
+  const testsOfJob = {
+    ...tests,
+    execute: (input: { jobId: string }, ...rest: unknown[]) => {
+      currentJob = input.jobId;
+      return (tests.execute as (...args: unknown[]) => unknown)(input, ...rest);
+    },
+  };
+  return [scan, worktree, upgrade, changelog, testsOfJob, report] as unknown as readonly ToolDefinition[];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -285,10 +310,10 @@ function fakeProvider(id: string, harness: { dir: string; calls: Calls; ledgerFi
 // ---------------------------------------------------------------------------------------------
 
 export function createHarness(options: HarnessOptions = {}): Harness {
-  const dir = mkdtempSync(path.join(tmpdir(), "night-watch-e2e-"));
+  const dir = options.dir ?? mkdtempSync(path.join(tmpdir(), "night-watch-e2e-"));
   const savedKey = process.env.OMEGA_STORE_KEY;
   // The run store encrypts its file: a throwaway key keeps the test off the key file in the user's Omega home.
-  process.env.OMEGA_STORE_KEY = randomBytes(32).toString("base64");
+  process.env.OMEGA_STORE_KEY = options.storeKey ?? randomBytes(32).toString("base64");
 
   const repo = path.join(dir, "target");
   mkdirSync(repo, { recursive: true });

@@ -3,7 +3,7 @@ import { FileWorkflowRunStore } from "@future-agi/omega-core";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadLedger } from "../src/core/ledger.js";
 import { findUnfinishedRun, resumeRun, startRun } from "../src/workflow/run.js";
-import { SHA, createHarness, type Harness } from "./helpers/workflowHarness.js";
+import { SHA, THREE_JOBS, createHarness, type Harness } from "./helpers/workflowHarness.js";
 
 let harness: Harness | undefined;
 
@@ -11,13 +11,6 @@ afterEach(() => {
   harness?.cleanup();
   harness = undefined;
 });
-
-/** Three patch upgrades, so the fixture has three jobs. */
-const THREE_JOBS = {
-  express: { current: "4.19.0", wanted: "4.21.2", latest: "4.21.2" },
-  lodash: { current: "4.17.20", wanted: "4.17.21", latest: "4.17.21" },
-  zod: { current: "3.23.0", wanted: "3.23.8", latest: "3.23.8" },
-};
 
 /** The first of the three tester steps of the second job: install, build, test. */
 const SECOND_JOB_FIRST_STEP = 4;
