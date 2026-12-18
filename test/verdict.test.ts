@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { SecurityInfo } from "../src/tools/scan.js";
 import type { Jump } from "../src/tools/semver.js";
-import { preVerdict, type RuleId, type TestOutcome, type Verdict } from "../src/verdict.js";
+import {
+  enforceVerdict,
+  isVerdict,
+  preVerdict,
+  VERDICTS,
+  type PreVerdict,
+  type RuleId,
+  type TestOutcome,
+  type Verdict,
+} from "../src/verdict.js";
 
 const SECURITY: SecurityInfo = { severity: "high", advisoryIds: ["GHSA-aaaa-bbbb-cccc"] };
 
@@ -164,5 +173,61 @@ describe("preVerdict", () => {
     expect(result.reasons).toEqual([
       { flag: "tests-failed", verdict: "broken", reason: "tests failed on both runs" },
     ]);
+  });
+});
+
+function pre(verdict: Verdict): PreVerdict {
+  return { verdict, flags: [], reasons: [], listFirst: false };
+}
+
+const COMBINATIONS = VERDICTS.flatMap((model) => VERDICTS.map((rules) => ({ model, rules })));
+
+describe("enforceVerdict", () => {
+  it.each(COMBINATIONS)("model $model with rules $rules", ({ model, rules }) => {
+    const result = enforceVerdict(model, pre(rules));
+    const modelIsStrict = VERDICTS.indexOf(model) >= VERDICTS.indexOf(rules);
+    expect(result.verdict).toBe(modelIsStrict ? model : rules);
+    expect(result.source).toBe(modelIsStrict ? "model" : "rules");
+    expect(result.note === undefined).toBe(modelIsStrict);
+  });
+
+  it("names both verdicts when it raises a model verdict", () => {
+    const result = enforceVerdict("safe", pre("review"));
+    expect(result.note).toContain("safe");
+    expect(result.note).toContain("review");
+  });
+
+  it("never lets the model call a failing test safe or review", () => {
+    const rules = preVerdict({ outcome: "fail" }, "patch", null, []);
+    expect(enforceVerdict("safe", rules).verdict).toBe("broken");
+    expect(enforceVerdict("review", rules).verdict).toBe("broken");
+    expect(enforceVerdict("broken", rules).verdict).toBe("broken");
+  });
+
+  it("lets the model be stricter than the rules", () => {
+    const rules = preVerdict({ outcome: "pass" }, "patch", null, []);
+    expect(enforceVerdict("broken", rules)).toEqual({
+      verdict: "broken",
+      source: "model",
+      note: undefined,
+    });
+  });
+
+  it.each([undefined, null, "", "Safe", "ok", 1, true, {}, ["safe"]])(
+    "uses the rule verdict and says so for invalid model output %j",
+    (value) => {
+      const result = enforceVerdict(value, pre("review"));
+      expect(result.verdict).toBe("review");
+      expect(result.source).toBe("rules");
+      expect(result.note).toContain("missing or invalid");
+    },
+  );
+});
+
+describe("isVerdict", () => {
+  it("accepts exactly the three verdicts", () => {
+    expect(VERDICTS.every((verdict) => isVerdict(verdict))).toBe(true);
+    expect(isVerdict("unknown")).toBe(false);
+    expect(isVerdict(undefined)).toBe(false);
   });
 });

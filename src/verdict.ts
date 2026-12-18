@@ -116,6 +116,41 @@ export function stricter(a: Verdict, b: Verdict): Verdict {
   return strictness(b) > strictness(a) ? b : a;
 }
 
+export function isVerdict(value: unknown): value is Verdict {
+  return typeof value === "string" && (VERDICTS as readonly string[]).includes(value);
+}
+
+export type FinalVerdict = {
+  verdict: Verdict;
+  /** Who set the final verdict: the model, or the rules (as a floor or as a fallback). */
+  source: "model" | "rules";
+  /** Set when the rules replaced the model's verdict, or the model's verdict was unusable. */
+  note: string | undefined;
+};
+
+/**
+ * The final verdict: the model's, but never less strict than the rules (broken > review >
+ * safe), so a failing test is always `broken`. A missing or invalid model verdict falls back
+ * to the rule verdict, and the note says so.
+ */
+export function enforceVerdict(modelVerdict: unknown, pre: PreVerdict): FinalVerdict {
+  if (!isVerdict(modelVerdict)) {
+    return {
+      verdict: pre.verdict,
+      source: "rules",
+      note: `model verdict missing or invalid (${JSON.stringify(modelVerdict) ?? "undefined"}); used rule verdict ${pre.verdict}`,
+    };
+  }
+  if (strictness(modelVerdict) < strictness(pre.verdict)) {
+    return {
+      verdict: pre.verdict,
+      source: "rules",
+      note: `model verdict ${modelVerdict} is less strict than the rules; raised to ${pre.verdict}`,
+    };
+  }
+  return { verdict: modelVerdict, source: "model", note: undefined };
+}
+
 /** The minimum verdict the rules allow, with the flags and the reason each rule fired. */
 export function preVerdict(
   testResult: TestResult,
