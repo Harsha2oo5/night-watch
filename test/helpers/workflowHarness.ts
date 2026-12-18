@@ -48,13 +48,15 @@ export interface Calls {
   /** Sandbox runs of the tester: install, build and test for each job. */
   testSteps: number;
   models: { upgrader: number; reviewer: number; reporter: number };
+  /** Every worktree, upgrade and tester step in order, as `<kind>:<jobId>`, kinds worktree, upgrade, reset, test (the job is the one the last worktree call named). */
+  events: string[];
 }
 
 export interface HarnessOptions {
   /** What `npm outdated` lists. Defaults to express and lodash; `{}` gives a run with no jobs. */
   outdated?: Record<string, unknown>;
   /** Called on every tester sandbox run, e.g. to stop the run while the jobs are running. */
-  onTestStep?: (calls: Calls) => void;
+  onTestStep?: (calls: Calls) => void | Promise<void>;
 }
 
 export interface Harness {
@@ -93,6 +95,8 @@ function worktreeOf(dir: string, jobId: string): string {
 function stubTools(dir: string, config: NightWatchConfig, calls: Calls, options: HarnessOptions): readonly ToolDefinition[] {
   const ledgerFile = path.join(dir, "state", "ledger.json");
   const outdated = options.outdated ?? OUTDATED;
+  // Jobs run one at a time, so the job of a tester step is the one whose worktree was prepared last.
+  let currentJob = "none";
   const scan = createScanTool({
     loadSettings: () => ({ targetRepo: config.targetRepo, maxJobsPerRun: config.maxJobsPerRun }),
     openLedger: () => loadLedger({ file: ledgerFile }),
@@ -117,6 +121,8 @@ function stubTools(dir: string, config: NightWatchConfig, calls: Calls, options:
     annotations: { title: "Prepare the job's worktree (stub)", ...ANNOTATIONS },
     execute: ({ jobId }) => {
       calls.worktree += 1;
+      currentJob = jobId;
+      calls.events.push(`worktree:${jobId}`);
       return Promise.resolve({ worktreePath: worktreeOf(dir, jobId), branch: branchName(jobId), baseSha: SHA });
     },
   });
@@ -132,6 +138,7 @@ function stubTools(dir: string, config: NightWatchConfig, calls: Calls, options:
     annotations: { title: "Upgrade one package (stub)", ...ANNOTATIONS },
     execute: ({ jobId }) => {
       calls.upgrade += 1;
+      calls.events.push(`upgrade:${jobId}`);
       return Promise.resolve({ ok: true, commit: "c0ffee", message: `night-watch: ${jobId}` });
     },
   });
@@ -159,11 +166,16 @@ function stubTools(dir: string, config: NightWatchConfig, calls: Calls, options:
     },
   });
   const tests = createTesterTool({
+    resetWorktree: () => {
+      calls.events.push(`reset:${currentJob}`);
+      return Promise.resolve();
+    },
     loadSettings: () => ({ commands: config.commands, retryFlakyOnce: config.retryFlakyOnce }),
-    sandbox: () => {
+    sandbox: async () => {
       calls.testSteps += 1;
-      options.onTestStep?.(calls);
-      return Promise.resolve(sandboxResult("ok"));
+      calls.events.push(`test:${currentJob}`);
+      await options.onTestStep?.(calls);
+      return sandboxResult("ok");
     },
   });
   const report = createReportTool({ reportsDir: path.join(dir, "reports"), now: () => new Date(`${REPORT_DATE}T03:00:00Z`) });
@@ -287,7 +299,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
   writeFileSync(path.join(repo, "index.js"), "module.exports = {};\n");
 
   const config = parseConfig({ targetRepo: repo }, dir);
-  const calls: Calls = { scan: 0, worktree: 0, upgrade: 0, changelog: 0, testSteps: 0, models: { upgrader: 0, reviewer: 0, reporter: 0 } };
+  const calls: Calls = { scan: 0, worktree: 0, upgrade: 0, changelog: 0, testSteps: 0, models: { upgrader: 0, reviewer: 0, reporter: 0 }, events: [] };
   const ledgerFile = path.join(dir, "state", "ledger.json");
   const reportsDir = path.join(dir, "reports");
   const logDir = path.join(dir, "runs");
