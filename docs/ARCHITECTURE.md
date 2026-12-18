@@ -40,7 +40,7 @@ flowchart LR
             CT["One container per job:<br/>npm ci, build, test"]
         end
     end
-    LLM["Google Gemini API<br/>(free tier)"]
+    LLM["Groq API (free tier, primary)<br/>Google Gemini API (free tier, fallback)"]
     NPM["npm registry<br/>and GitHub releases"]
 
     SUP -->|start or resume| WF
@@ -95,11 +95,11 @@ flowchart TD
 | Node | Omega kind | Model | Tools it may use | Writes |
 |---|---|---|---|---|
 | Scout | `tool` | none | `scan_dependencies` | Ranked jobs |
-| Upgrader | `agent` | `gemini:gemini-3.5-flash-lite` | `prepare_worktree`, `apply_upgrade`, `fetch_changelog` | Branch, diff summary, changelog notes |
+| Upgrader | `agent` | `groq:openai/gpt-oss-20b` (fallback `gemini:gemini-3.6-flash`) | `prepare_worktree`, `apply_upgrade`, `fetch_changelog` | Branch, diff summary, changelog notes |
 | Tester | `tool` | none | `run_in_sandbox` | Exit codes, durations, failing tests, a flaky flag |
-| Reviewer | `agent` | `gemini:gemini-3.6-flash` | none (it reads its input only) | `{ verdict, reason, risk }` |
+| Reviewer | `agent` | `groq:openai/gpt-oss-120b` (fallback `gemini:gemini-3.6-flash`) | none (it reads its input only) | `{ verdict, reason, risk }` |
 | Batch check | `tool` | none | `run_in_sandbox` | Combined result |
-| Reporter | `agent` | `gemini:gemini-3.6-flash` | `write_report` | The morning report |
+| Reporter | `agent` | `groq:openai/gpt-oss-120b` (fallback `gemini:gemini-3.6-flash`) | `write_report` | The morning report |
 
 **Handoffs** are the typed outputs one node passes to the next along the graph's
 edges. Omega saves them in each checkpoint. No agent depends on another agent's chat
@@ -206,16 +206,20 @@ flowchart TD
 - `maxModelCallsPerJob`: 6
 - `retryFlakyOnce`: true
 
-**Free-tier limits:** Scout and Tester use no model. Upgrader uses Flash-Lite, and
-only the Reviewer and Reporter use Flash. Changelog excerpts are cut to about 4,000
+**Free-tier limits:** Scout and Tester use no model. The Upgrader uses Groq's
+`gpt-oss-20b`, and only the Reviewer and Reporter use `gpt-oss-120b`. Gemini Flash is
+the fallback for all three. A vendor whose key is missing is logged once and left out.
+`maxModelCallsPerJob` is enforced by a per-job call counter. Changelog excerpts are cut to about 4,000
 characters. Expect about 6 model calls per job.
 
 **Rate limits and busy servers:** every model call goes through one wrapper that
 retries HTTP 429 (rate limit) and 503 (server busy) with exponential backoff and
-jitter: wait 2 s, doubling each retry up to a 5-minute cap, honouring Google's
-`retryDelay` when it gives one. Each wait writes a `RATE-LIMITED` or `MODEL BUSY`
-line to the log. A job that still fails after the retries is left unfinished, and
-the next pass picks it up: it is never marked done. If the requests-per-day budget
+jitter: wait 2 s, doubling each retry up to a 5-minute cap, honouring a `retry-after`
+header or Google's `retryDelay` when one is given. Each wait writes a `RATE-LIMITED` or
+`MODEL BUSY` line to the log. After 3 failed attempts on the primary (Groq) model the
+wrapper tries the fallback (Gemini). If both stay unavailable within a 20-minute total
+budget, the job is left unfinished and the next pass picks it up: it is never marked
+failed or done. Other errors (400, 401) are not retried. If the requests-per-day budget
 runs out, the supervisor pauses until it resets, logging heartbeats meanwhile.
 Models are set in the config, so you can switch to a Pro model if your key gets
 Pro access.
@@ -249,7 +253,8 @@ night-watch/
 │  │  ├─ config.ts          # loads + validates night-watch.config.json
 │  │  ├─ ledger.ts          # atomic JSON ledger: jobId → verdict
 │  │  ├─ log.ts             # runs/<id>.log + .jsonl, heartbeat
-│  │  ├─ runtime.ts         # OmegaRuntime, providers, tool registry
+│  │  ├─ runtime.ts         # OmegaRuntime, Groq/Gemini providers, per-job call counter
+│  │  ├─ modelCall.ts       # every model call: 429/503 retries, fallback, unfinished
 │  │  └─ shutdown.ts        # SIGINT/SIGTERM → final checkpoint + STOPPED line
 │  ├─ tools/
 │  │  ├─ scan.ts            # npm outdated/audit → ranked jobs
@@ -274,7 +279,7 @@ night-watch/
 ├─ work/    (git-ignored)   # per-job worktrees
 ├─ docs/  ARCHITECTURE.md · BUILD_BRIEF.md
 ├─ night-watch.config.json
-├─ .env.example             # GEMINI_API_KEY=
+├─ .env.example             # GROQ_API_KEY= and GEMINI_API_KEY=
 ├─ sonar-project.properties
 ├─ .github/workflows/ci.yml
 ├─ LICENSE (MIT)
