@@ -1,6 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MAX_SLUG_LENGTH, branchName, jobSlug, parseJobId } from "../src/tools/worktree.js";
+
+// Spawns `git check-ref-format` per case: slow when the whole suite runs in parallel.
+vi.setConfig({ testTimeout: 30_000 });
 
 function isValidRef(name: string): boolean {
   try {

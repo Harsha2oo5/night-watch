@@ -2,8 +2,11 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createWorktreeTool, prepareWorktree, prepareWorktreeTool } from "../src/tools/worktree.js";
+
+// Real git processes: slow when the whole suite runs in parallel. Raised for this file only.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
 
 const GIT_IDENTITY = ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"];
 

@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SandboxResult } from "../src/tools/sandbox.js";
 import { applyUpgrade, applyUpgradeTool, createUpgradeTool, type RunSandboxFn } from "../src/tools/upgrade.js";
 
+// Real git processes: slow when the whole suite runs in parallel. Raised for this file only.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
+
 const GIT_IDENTITY = ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"];
 
 function git(cwd: string, ...args: string[]): string {
