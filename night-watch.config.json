@@ -1,0 +1,19 @@
+{
+  "targetRepo": "targets/example-app",
+  "commands": {
+    "install": "npm ci",
+    "build": "npm run build --if-present",
+    "test": "npm test"
+  },
+  "shiftHours": 7,
+  "scanEveryMinutes": 60,
+  "pauseBetweenJobsSeconds": 30,
+  "maxJobsPerRun": 15,
+  "maxModelCallsPerJob": 6,
+  "retryFlakyOnce": true,
+  "models": {
+    "upgrader": { "model": "groq:openai/gpt-oss-20b", "fallback": "gemini:gemini-3.6-flash" },
+    "reviewer": { "model": "groq:openai/gpt-oss-120b", "fallback": "gemini:gemini-3.6-flash" },
+    "reporter": { "model": "groq:openai/gpt-oss-120b", "fallback": "gemini:gemini-3.6-flash" }
+  }
+}
