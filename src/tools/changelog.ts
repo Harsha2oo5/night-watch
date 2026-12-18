@@ -2,7 +2,9 @@
 // Everything that interprets data (repository URL parsing, release filtering, trimming
 // and prioritising) is a small pure function; only the thin fetch layer at the bottom
 // touches the network. A missing changelog must never fail a job, so nothing here throws.
-import { parseVersion, compareParsed, type ParsedVersion } from "./semver.js";
+import { tool } from "@future-agi/omega-core";
+import { redact } from "../core/redact.js";
+import { compareParsed, parseVersion, type ParsedVersion } from "./semver.js";
 
 /** Most characters of release notes returned; this keeps the model prompt small. */
 export const MAX_NOTES_CHARS = 4_000;
@@ -169,3 +171,216 @@ export function trimNotes(text: string, limit: number = MAX_NOTES_CHARS): string
   // A first line longer than the limit keeps nothing; cut it instead of returning nothing.
   return trimmed === "" ? text.slice(0, limit) : trimmed;
 }
+
+// ---------------------------------------------------------------------------
+// Fetching (thin layer around the pure functions above)
+// ---------------------------------------------------------------------------
+
+export const NPM_REGISTRY = "https://registry.npmjs.org";
+export const GITHUB_API = "https://api.github.com";
+export const FETCH_TIMEOUT_MS = 15_000;
+export const RELEASES_PER_PAGE = 100;
+/** Pages of releases read at most (newest first), so a huge history cannot stall a job. */
+export const MAX_RELEASE_PAGES = 3;
+
+export type FetchFn = typeof fetch;
+
+/** What the tool returns. Plain JSON, and never an error: "unavailable" says why instead. */
+export type ChangelogResult =
+  | { notes: string; breakingFlags: string[]; source: "github-releases" }
+  | { notes: ""; breakingFlags: []; source: "unavailable"; reason: string };
+
+export interface ChangelogOptions {
+  /** Replaceable in tests; defaults to the global fetch. */
+  fetch?: FetchFn | undefined;
+  /** Per request; defaults to FETCH_TIMEOUT_MS. */
+  timeoutMs?: number | undefined;
+  /** Optional token for the GitHub API; defaults to the GITHUB_TOKEN environment variable. */
+  githubToken?: string | undefined;
+}
+
+type Fetched = { ok: true; value: unknown } | { ok: false; reason: string };
+
+type Requester = (url: string, what: string, headers: Record<string, string>) => Promise<Fetched>;
+
+function unavailable(reason: string): ChangelogResult {
+  return { notes: "", breakingFlags: [], source: "unavailable", reason: redact(reason) };
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function describeStatus(status: number, what: string): string {
+  if (status === 404) {
+    return `${what} not found (404)`;
+  }
+  if (status === 429 || status === 403) {
+    return `${what} rate limited or forbidden (${status})`;
+  }
+  return `${what} answered HTTP ${status}`;
+}
+
+function makeRequester(fetchFn: FetchFn, timeoutMs: number): Requester {
+  return async (url, what, headers) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetchFn(url, { headers, signal: controller.signal });
+      if (!response.ok) {
+        return { ok: false, reason: describeStatus(response.status, what) };
+      }
+      return { ok: true, value: (await response.json()) as unknown };
+    } catch (error) {
+      const reason = controller.signal.aborted
+        ? `${what} timed out after ${timeoutMs} ms`
+        : `${what} request failed: ${messageOf(error)}`;
+      return { ok: false, reason };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
+function githubHeaders(token: string | undefined): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+    "User-Agent": "night-watch",
+  };
+  // The token is optional and only ever sent to the GitHub API.
+  if (token !== undefined && token.trim() !== "") {
+    headers.Authorization = `Bearer ${token.trim()}`;
+  }
+  return headers;
+}
+
+/** Reads release pages, newest first. A failure after the first page keeps what was read. */
+async function fetchReleases(
+  request: Requester,
+  { owner, repo }: GithubRepo,
+  headers: Record<string, string>,
+): Promise<{ ok: true; releases: Release[] } | { ok: false; reason: string }> {
+  const releases: Release[] = [];
+  for (let page = 1; page <= MAX_RELEASE_PAGES; page += 1) {
+    const url = `${GITHUB_API}/repos/${owner}/${repo}/releases?per_page=${RELEASES_PER_PAGE}&page=${page}`;
+    const result = await request(url, "GitHub releases", headers);
+    if (!result.ok) {
+      return page === 1 ? result : { ok: true, releases };
+    }
+    const batch = parseReleases(result.value);
+    releases.push(...batch);
+    if (batch.length < RELEASES_PER_PAGE) {
+      break;
+    }
+  }
+  return { ok: true, releases };
+}
+
+const NPM_PACKAGE_NAME = /^(?:@[a-z0-9~._-]+\/)?[a-z0-9~._-]+$/i;
+
+function checkInput(pkg: string, from: string, to: string): string | undefined {
+  const start = parseVersion(from);
+  const end = parseVersion(to);
+  if (!NPM_PACKAGE_NAME.test(pkg)) {
+    return `"${pkg}" is not a valid npm package name`;
+  }
+  if (start === undefined || end === undefined) {
+    return `versions must look like 1.2.3, got "${from}" and "${to}"`;
+  }
+  return compareParsed(end, start) > 0 ? undefined : `"${to}" is not newer than "${from}"`;
+}
+
+async function runFetch(
+  pkg: string,
+  from: string,
+  to: string,
+  options: ChangelogOptions,
+): Promise<ChangelogResult> {
+  const invalid = checkInput(pkg, from, to);
+  if (invalid !== undefined) {
+    return unavailable(`invalid input: ${invalid}`);
+  }
+  const request = makeRequester(options.fetch ?? fetch, options.timeoutMs ?? FETCH_TIMEOUT_MS);
+
+  const metadata = await request(`${NPM_REGISTRY}/${pkg.replace("/", "%2F")}`, "npm registry", {
+    Accept: "application/json",
+  });
+  if (!metadata.ok) {
+    return unavailable(metadata.reason);
+  }
+  const url = repositoryField(metadata.value);
+  const repo = url === undefined ? undefined : parseRepoUrl(url);
+  if (repo === undefined) {
+    return unavailable(`npm metadata of ${pkg} has no GitHub repository`);
+  }
+
+  const token = options.githubToken ?? process.env.GITHUB_TOKEN;
+  const releases = await fetchReleases(request, repo, githubHeaders(token));
+  if (!releases.ok) {
+    return unavailable(releases.reason);
+  }
+  const wanted = filterReleases(releases.releases, pkg, from, to);
+  if (wanted.length === 0) {
+    return unavailable(`no GitHub releases of ${repo.owner}/${repo.repo} between ${from} and ${to}`);
+  }
+  // Flags come from the full text, so cutting the notes never hides a breaking change.
+  const text = formatReleases(wanted);
+  return { notes: trimNotes(text), breakingFlags: findBreakingFlags(text), source: "github-releases" };
+}
+
+/**
+ * Gets the release notes of `pkg` after `from` up to and including `to`: the repository
+ * comes from npm's metadata, the notes from that repository's GitHub releases. Never
+ * throws: any failure comes back as `source: "unavailable"` with a reason.
+ */
+export async function fetchChangelog(
+  pkg: string,
+  from: string,
+  to: string,
+  options: ChangelogOptions = {},
+): Promise<ChangelogResult> {
+  try {
+    return await runFetch(pkg, from, to, options);
+  } catch (error) {
+    return unavailable(`changelog lookup failed: ${messageOf(error)}`);
+  }
+}
+
+type ChangelogToolInput = { pkg: string; from: string; to: string };
+
+/** Builds the Omega tool; the fetch function is replaceable so tests need no network. */
+export function createChangelogTool(deps: ChangelogOptions = {}) {
+  return tool<ChangelogToolInput, ChangelogResult>({
+    name: "fetch_changelog",
+    description:
+      "Get the release notes of an npm package between two versions: the repository comes from " +
+      "the npm registry metadata, the notes from its GitHub releases (strictly after `from`, up " +
+      "to and including `to`). Returns at most 4,000 characters, with lines that mention " +
+      "breaking changes, removals, deprecations or migrations kept first, and breakingFlags " +
+      "listing the keywords found. When there is no changelog it returns source \"unavailable\" " +
+      "with a reason instead of failing.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        pkg: { type: "string", minLength: 1, description: "npm package name, for example `express`." },
+        from: { type: "string", minLength: 1, description: "Installed version, for example `4.21.2`. Excluded." },
+        to: { type: "string", minLength: 1, description: "Target version, for example `5.1.0`. Included." },
+      },
+      required: ["pkg", "from", "to"],
+      additionalProperties: false,
+    },
+    annotations: {
+      title: "Fetch the release notes between two package versions",
+      risk: "low",
+      destructive: false,
+      readOnly: true,
+      idempotent: true,
+      openWorld: true,
+    },
+    execute: async ({ pkg, from, to }) => fetchChangelog(pkg, from, to, deps),
+  });
+}
+
+/** The tool the Upgrader node uses. */
+export const fetchChangelogTool = createChangelogTool();
