@@ -153,6 +153,16 @@ async function resetWorktree(worktreePath: string, branch: string, baseSha: stri
 }
 
 /**
+ * Throws away what a run that stopped halfway left in a job's worktree: uncommitted changes and
+ * untracked files (build output, a half-installed node_modules). The commits stay, so the upgrade
+ * the upgrader made is kept.
+ */
+export async function cleanWorktree(worktreePath: string): Promise<void> {
+  await git(worktreePath, ["reset", "--hard", "HEAD"]);
+  await git(worktreePath, ["clean", "-fdx"]);
+}
+
+/**
  * Makes `<workDir>/<slug>` a git worktree of the target on a new branch
  * `night-watch/<pkg>-<toVersion>` that starts at the target's current commit. When the
  * worktree already exists (a restart, a re-run) it is reset hard to that commit and

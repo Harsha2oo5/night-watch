@@ -1,12 +1,13 @@
 // Tester: runs a target's install, build and test commands in the sandbox, in order,
 // and reduces them to one verdict-ready result. A failing test step is re-run once to
 // tell a flaky test from a broken upgrade.
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { tool } from "@future-agi/omega-core";
 import { loadConfig, type CommandsConfig } from "../core/config.js";
 import { redact } from "../core/redact.js";
 import { runInSandbox, type SandboxResult } from "./sandbox.js";
-import { DEFAULT_WORK_DIR, jobSlug } from "./worktree.js";
+import { DEFAULT_WORK_DIR, cleanWorktree, jobSlug } from "./worktree.js";
 
 export type TestStep = keyof CommandsConfig;
 
@@ -155,6 +156,18 @@ export interface TesterToolDeps {
   /** Where the commands come from; defaults to night-watch.config.json. */
   loadSettings?: () => TesterSettings;
   sandbox?: SandboxRunner;
+  /**
+   * Cleans the worktree before the steps run, so a run resumed after a crash does not test
+   * leftovers of the one that died. Defaults to `cleanWorktree`, skipped when the path is not a worktree.
+   */
+  resetWorktree?: (worktreePath: string) => Promise<void>;
+}
+
+async function resetExistingWorktree(worktreePath: string): Promise<void> {
+  // A worktree has a `.git` file; without one there is nothing to reset.
+  if (existsSync(path.join(worktreePath, ".git"))) {
+    await cleanWorktree(worktreePath);
+  }
 }
 
 function messageOf(error: unknown): string {
@@ -201,8 +214,10 @@ export function createTesterTool(deps: TesterToolDeps = {}) {
     },
     execute: async ({ jobId, worktreePath }) => {
       try {
+        const target = worktreePath ?? defaultWorktreePath(jobId);
+        await (deps.resetWorktree ?? resetExistingWorktree)(target);
         return await runTests({
-          worktreePath: worktreePath ?? defaultWorktreePath(jobId),
+          worktreePath: target,
           settings: loadSettings(),
           sandbox: deps.sandbox,
         });
