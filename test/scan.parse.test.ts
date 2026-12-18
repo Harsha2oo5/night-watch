@@ -166,6 +166,20 @@ describe("parseAudit", () => {
     expect(result.value.get("d")).toEqual({ severity: "critical", advisoryIds: ["4242"] });
   });
 
+  it("sorts advisory ids by code unit, not by locale", () => {
+    const text = JSON.stringify({
+      vulnerabilities: {
+        a: { severity: "high", via: [{ url: "GHSA-bbbb-bbbb-bbbb" }, { url: "GHSA-AAAA-AAAA-AAAA" }, { url: "GHSA-aaaa-aaaa-aaaa" }, { url: "GHSA-bbbb-bbbb-bbbb" }] },
+      },
+    });
+    const result = parseAudit(text);
+    expect(result.ok ? result.value.get("a")?.advisoryIds : undefined).toEqual([
+      "GHSA-AAAA-AAAA-AAAA",
+      "GHSA-aaaa-aaaa-aaaa",
+      "GHSA-bbbb-bbbb-bbbb",
+    ]);
+  });
+
   it("does not loop on packages that depend on each other", () => {
     const text = JSON.stringify({
       vulnerabilities: {

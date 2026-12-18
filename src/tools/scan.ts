@@ -179,6 +179,14 @@ function collectAdvisoryIds(name: string, vulnerabilities: JsonObject, seen: Set
   return ids;
 }
 
+/** Plain code-unit comparison, so the order does not depend on the machine's locale. */
+export function compareStrings(a: string, b: string): number {
+  if (a === b) {
+    return 0;
+  }
+  return a < b ? -1 : 1;
+}
+
 /**
  * Parses `npm audit --json` (report version 2) into package name -> security info. A
  * report with no `vulnerabilities`, or an empty one, is a valid answer: nothing is
@@ -201,7 +209,7 @@ export function parseAudit(text: string): Parsed<Map<string, SecurityInfo>> {
     const severity = isObject(entry) ? normalizeSeverity(entry.severity) : undefined;
     if (severity !== undefined) {
       const ids = collectAdvisoryIds(name, vulnerabilities, new Set());
-      result.set(name, { severity, advisoryIds: [...new Set(ids)].sort() });
+      result.set(name, { severity, advisoryIds: [...new Set(ids)].sort(compareStrings) });
     }
   }
   return { ok: true, value: result };
@@ -272,11 +280,7 @@ function compareJobs(a: ScanJob, b: ScanJob): number {
   if (byJump !== 0) {
     return byJump;
   }
-  // Plain code-unit comparison, so the order does not depend on the machine's locale.
-  if (a.pkg === b.pkg) {
-    return 0;
-  }
-  return a.pkg < b.pkg ? -1 : 1;
+  return compareStrings(a.pkg, b.pkg);
 }
 
 /**
