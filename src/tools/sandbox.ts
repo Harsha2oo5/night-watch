@@ -1,6 +1,9 @@
 // Sandbox runner: every install, build and test command of a target repository runs
 // inside a throwaway Docker container, never directly on the host.
+import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
+import { redact } from "../core/redact.js";
 
 export const SANDBOX_IMAGE = "node:22";
 export const CONTAINER_WORKDIR = "/work";
@@ -85,4 +88,132 @@ export function buildDockerArgs(input: DockerArgsInput): string[] {
     "-c",
     input.command,
   ];
+}
+
+export const TAIL_LINES = 200;
+/** Exit code reported when docker itself could not be started or the run timed out. */
+export const EXIT_NOT_RUN = -1;
+
+export interface SandboxResult {
+  exitCode: number;
+  durationMs: number;
+  timedOut: boolean;
+  stdoutTail: string;
+  stderrTail: string;
+}
+
+/** The part of `child_process.spawn` the runner uses, so tests can replace it. */
+export type SpawnFn = (command: string, args: string[]) => ChildProcess;
+
+export interface RunOptions {
+  spawn?: SpawnFn;
+  image?: string;
+  /** Overrides the generated container name (tests only). */
+  containerName?: string;
+}
+
+function defaultSpawn(command: string, args: string[]): ChildProcess {
+  // No shell: `args` is an array, so nothing is parsed or expanded on the host. The
+  // docker CLI inherits the host environment (it needs PATH and DOCKER_HOST), but a
+  // container only gets what buildDockerArgs passes with -e.
+  return nodeSpawn(command, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+}
+
+/** Keeps the last `maxLines` lines of a stream without holding the whole output. */
+export class TailBuffer {
+  private readonly lines: string[] = [];
+  private partial = "";
+
+  constructor(private readonly maxLines: number = TAIL_LINES) {}
+
+  push(chunk: string): void {
+    const parts = (this.partial + chunk).split(/\r?\n/);
+    this.partial = parts.pop() ?? "";
+    this.lines.push(...parts);
+    if (this.lines.length > this.maxLines) {
+      this.lines.splice(0, this.lines.length - this.maxLines);
+    }
+  }
+
+  /** The kept lines, plus any unfinished last line. */
+  toString(): string {
+    const all = this.partial === "" ? this.lines : [...this.lines, this.partial];
+    return all.slice(-this.maxLines).join("\n");
+  }
+}
+
+/** Runs one short docker command (kill, rm) and waits for it; a failure to start it is not fatal. */
+function runDockerHelper(spawnFn: SpawnFn, args: string[]): Promise<void> {
+  return new Promise((resolve) => {
+    let child: ChildProcess;
+    try {
+      child = spawnFn("docker", args);
+    } catch {
+      resolve();
+      return;
+    }
+    // Output is not needed, but an undrained pipe could block the helper.
+    child.stdout?.resume();
+    child.stderr?.resume();
+    child.once("error", () => resolve());
+    child.once("close", () => resolve());
+  });
+}
+
+/**
+ * Runs `command` in a fresh container with `worktreePath` mounted at /work. Kills the
+ * container on timeout and always removes it, so nothing is left behind. Never throws
+ * for a failing command: the outcome is in the result.
+ */
+export async function runInSandbox(
+  worktreePath: string,
+  command: string,
+  timeoutMs: number,
+  options: RunOptions = {},
+): Promise<SandboxResult> {
+  const spawnFn = options.spawn ?? defaultSpawn;
+  const name = options.containerName ?? `${CONTAINER_NAME_PREFIX}${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+  const args = buildDockerArgs({ name, worktreePath, command, image: options.image });
+  const stdout = new TailBuffer();
+  const stderr = new TailBuffer();
+  const started = Date.now();
+  let timedOut = false;
+  let exitCode = EXIT_NOT_RUN;
+
+  try {
+    const child = spawnFn("docker", args);
+    child.stdout?.setEncoding("utf8");
+    child.stderr?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => stdout.push(chunk));
+    child.stderr?.on("data", (chunk: string) => stderr.push(chunk));
+
+    exitCode = await new Promise<number>((resolve) => {
+      const timer = setTimeout(() => {
+        timedOut = true;
+        // Kill the container itself; killing only the docker client would leave it running.
+        void runDockerHelper(spawnFn, ["kill", name]).then(() => child.kill());
+      }, timeoutMs);
+      child.once("error", (error: Error) => {
+        clearTimeout(timer);
+        stderr.push(`failed to start docker: ${error.message}\n`);
+        resolve(EXIT_NOT_RUN);
+      });
+      child.once("close", (code: number | null) => {
+        clearTimeout(timer);
+        resolve(code ?? EXIT_NOT_RUN);
+      });
+    });
+  } finally {
+    // The container normally went away with --rm; this covers a kill, a crash or a hang.
+    await runDockerHelper(spawnFn, ["rm", "-f", name]);
+  }
+
+  return {
+    exitCode,
+    durationMs: Date.now() - started,
+    timedOut,
+    // Test output can echo secrets from the target's own files, so it is redacted too.
+    stdoutTail: redact(stdout.toString()),
+    stderrTail: redact(stderr.toString()),
+  };
 }
