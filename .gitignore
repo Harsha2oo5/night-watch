@@ -4,4 +4,8 @@
 !.omega/framework/
 node_modules/
 dist/
+coverage/
 .env
+state/
+targets/
+work/
