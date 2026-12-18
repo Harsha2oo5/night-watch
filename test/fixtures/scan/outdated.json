@@ -1,0 +1,57 @@
+{
+  "axios": {
+    "current": "1.6.0",
+    "wanted": "1.13.2",
+    "latest": "1.13.2",
+    "dependent": "shop-api",
+    "location": "node_modules/axios"
+  },
+  "dayjs": {
+    "current": "1.11.9",
+    "wanted": "1.11.13",
+    "latest": "1.11.13",
+    "dependent": "shop-api",
+    "location": "node_modules/dayjs"
+  },
+  "express": {
+    "current": "4.17.1",
+    "wanted": "4.21.2",
+    "latest": "5.1.0",
+    "dependent": "shop-api",
+    "location": "node_modules/express"
+  },
+  "lodash": {
+    "current": "4.17.15",
+    "wanted": "4.17.21",
+    "latest": "4.17.21",
+    "dependent": "shop-api",
+    "location": "node_modules/lodash"
+  },
+  "rimraf": {
+    "wanted": "5.0.10",
+    "latest": "6.0.1",
+    "dependent": "shop-api",
+    "location": "node_modules/rimraf"
+  },
+  "typescript": {
+    "current": "5.4.5",
+    "wanted": "5.4.5",
+    "latest": "5.9.3",
+    "dependent": "shop-api",
+    "location": "node_modules/typescript"
+  },
+  "uuid": {
+    "current": "8.3.2",
+    "wanted": "8.3.2",
+    "latest": "13.0.0",
+    "dependent": "shop-api",
+    "location": "node_modules/uuid"
+  },
+  "vitest": {
+    "current": "1.6.0",
+    "wanted": "1.6.1",
+    "latest": "3.2.4",
+    "dependent": "shop-api",
+    "location": "node_modules/vitest"
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "react": [
+    {
+      "current": "17.0.2",
+      "wanted": "17.0.2",
+      "latest": "19.1.0",
+      "dependent": "web",
+      "location": "node_modules/react"
+    },
+    {
+      "current": "18.2.0",
+      "wanted": "18.3.1",
+      "latest": "19.1.0",
+      "dependent": "docs",
+      "location": "docs/node_modules/react"
+    }
+  ],
+  "my-fork": {
+    "current": "1.0.0",
+    "wanted": "1.0.0",
+    "latest": "linked",
+    "dependent": "web",
+    "location": "node_modules/my-fork"
+  },
+  "no-latest": {
+    "current": "1.0.0",
+    "wanted": "1.0.0",
+    "dependent": "web",
+    "location": "node_modules/no-latest"
+  },
+  "up-to-date-prerelease": {
+    "current": "2.0.0-rc.2",
+    "wanted": "2.0.0-rc.2",
+    "latest": "1.9.0",
+    "dependent": "web",
+    "location": "node_modules/up-to-date-prerelease"
+  },
+  "broken-entry": "not an object"
+}
