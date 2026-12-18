@@ -2,7 +2,7 @@
 // them into a ranked list of upgrade jobs. Everything that interprets data is a small
 // pure function (parse, merge, rank, filter) so it is tested without Docker; only the
 // thin wrapper at the bottom runs commands.
-import type { Jump } from "./semver.js";
+import { classifyJump, type Jump } from "./semver.js";
 
 export const SEVERITIES = ["critical", "high", "moderate", "low"] as const;
 export type Severity = (typeof SEVERITIES)[number];
@@ -197,4 +197,124 @@ export function parseAudit(text: string): Parsed<Map<string, SecurityInfo>> {
     }
   }
   return { ok: true, value: result };
+}
+
+/** Builds one job, or says why the package has nothing to upgrade to. */
+function toJob(pkg: OutdatedPackage, audit: ReadonlyMap<string, SecurityInfo>): Parsed<ScanJob> {
+  // A package that is not installed has no `current`; `wanted` is the best stand-in.
+  const fromVersion = pkg.current ?? pkg.wanted;
+  const jump = fromVersion === undefined ? undefined : classifyJump(fromVersion, pkg.latest);
+  if (fromVersion === undefined || jump === undefined) {
+    const from = fromVersion ?? "unknown";
+    return {
+      ok: false,
+      error: `${pkg.pkg}: no upgrade from ${from} to ${pkg.latest} (equal, older or not a plain version), skipped`,
+    };
+  }
+  const security = audit.get(pkg.pkg);
+  return {
+    ok: true,
+    value: {
+      jobId: `${pkg.pkg}@${pkg.latest}`,
+      pkg: pkg.pkg,
+      fromVersion,
+      toVersion: pkg.latest,
+      jump,
+      security: security === undefined ? null : { ...security, advisoryIds: [...security.advisoryIds] },
+    },
+  };
+}
+
+/**
+ * Joins the outdated packages with the audit report. Only outdated packages become jobs:
+ * a vulnerable package that is not outdated (or not a direct dependency) has nothing to
+ * upgrade to. `toVersion` is npm's `latest`. Packages that cannot be classified are
+ * dropped with a warning.
+ */
+export function mergeJobs(
+  outdated: readonly OutdatedPackage[],
+  audit: ReadonlyMap<string, SecurityInfo>,
+): { jobs: ScanJob[]; warnings: string[] } {
+  const jobs: ScanJob[] = [];
+  const warnings: string[] = [];
+  for (const pkg of outdated) {
+    const job = toJob(pkg, audit);
+    if (job.ok) {
+      jobs.push(job.value);
+    } else {
+      warnings.push(job.error);
+    }
+  }
+  return { jobs, warnings };
+}
+
+const JUMP_ORDER: Readonly<Record<Jump, number>> = { patch: 0, minor: 1, major: 2 };
+
+/** Lower is more urgent; a job with no known vulnerability comes after every severity. */
+function severityOrder(security: SecurityInfo | null): number {
+  return security === null ? SEVERITIES.length : SEVERITIES.indexOf(security.severity);
+}
+
+function compareJobs(a: ScanJob, b: ScanJob): number {
+  const bySeverity = severityOrder(a.security) - severityOrder(b.security);
+  if (bySeverity !== 0) {
+    return bySeverity;
+  }
+  const byJump = JUMP_ORDER[a.jump] - JUMP_ORDER[b.jump];
+  if (byJump !== 0) {
+    return byJump;
+  }
+  // Plain code-unit comparison, so the order does not depend on the machine's locale.
+  if (a.pkg === b.pkg) {
+    return 0;
+  }
+  return a.pkg < b.pkg ? -1 : 1;
+}
+
+/**
+ * Orders jobs: security severity first (critical > high > moderate > low > none), then
+ * patch < minor < major, then package name. Returns a new array.
+ */
+export function rankJobs(jobs: readonly ScanJob[]): ScanJob[] {
+  return [...jobs].sort(compareJobs);
+}
+
+/** What `filterFinished` needs from the ledger. */
+export interface FinishedLookup {
+  has(jobId: string, baseSha: string): boolean;
+}
+
+/** Drops the jobs the ledger already holds for this base commit. Order is kept. */
+export function filterFinished(
+  jobs: readonly ScanJob[],
+  baseSha: string,
+  ledger: FinishedLookup,
+): ScanJob[] {
+  return jobs.filter((job) => !ledger.has(job.jobId, baseSha));
+}
+
+/** Keeps the first `max` jobs (the most urgent, after ranking). A max below 1 keeps none. */
+export function capJobs(jobs: readonly ScanJob[], max: number): ScanJob[] {
+  return jobs.slice(0, Math.max(0, Math.floor(max)));
+}
+
+/** Merge, rank, drop finished jobs, cap: the whole pure pipeline from parsed input to the job list. */
+export function planJobs(input: {
+  outdated: readonly OutdatedPackage[];
+  audit: ReadonlyMap<string, SecurityInfo>;
+  baseSha: string;
+  ledger: FinishedLookup;
+  maxJobs: number;
+}): { jobs: ScanJob[]; candidates: number; alreadyDone: number; cutByCap: number; warnings: string[] } {
+  const merged = mergeJobs(input.outdated, input.audit);
+  const ranked = rankJobs(merged.jobs);
+  const open = filterFinished(ranked, input.baseSha, input.ledger);
+  const jobs = capJobs(open, input.maxJobs);
+  return {
+    jobs,
+    candidates: ranked.length,
+    alreadyDone: ranked.length - open.length,
+    cutByCap: open.length - jobs.length,
+    warnings: merged.warnings,
+  };
 }
