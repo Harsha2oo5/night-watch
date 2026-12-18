@@ -6,7 +6,6 @@
     "node": ">=22.18.0"
   },
   "scripts": {
-    "start": "tsx quickstart.ts",
     "shift": "tsx src/shift.ts",
     "test": "vitest run --passWithNoTests",
     "coverage": "vitest run --passWithNoTests --coverage",
