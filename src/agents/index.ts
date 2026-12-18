@@ -9,6 +9,8 @@ import { AGENT_NAMES, type AgentName, type NightWatchConfig } from "../core/conf
 import { fetchChangelogTool } from "../tools/changelog.js";
 import { writeReportTool } from "../tools/report.js";
 import { runInSandboxTool } from "../tools/sandbox.js";
+import { scanDependenciesTool } from "../tools/scan.js";
+import { runTestsTool } from "../tools/tester.js";
 import { applyUpgradeTool } from "../tools/upgrade.js";
 import { prepareWorktreeTool } from "../tools/worktree.js";
 
@@ -28,6 +30,8 @@ export const TOOL_NAMES: readonly string[] = [
   fetchChangelogTool.name,
   runInSandboxTool.name,
   writeReportTool.name,
+  scanDependenciesTool.name,
+  runTestsTool.name,
 ];
 
 export function agentSpecFile(agent: AgentName, dir: string = AGENTS_DIR): string {
