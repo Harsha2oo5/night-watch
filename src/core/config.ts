@@ -1,4 +1,6 @@
-// Night Watch configuration: types and defaults. Loading and validation follow below.
+// Night Watch configuration: types, defaults, validation and loading.
+import { readFileSync } from "node:fs";
+import path from "node:path";
 
 /** The agents that call a model. Scout and Tester are plain code and need none. */
 export const AGENT_NAMES = ["upgrader", "reviewer", "reporter"] as const;
@@ -51,3 +53,243 @@ export const DEFAULT_SETTINGS = {
   maxModelCallsPerJob: 6,
   retryFlakyOnce: true,
 } as const;
+
+export const DEFAULT_CONFIG_FILE = "night-watch.config.json";
+
+/** Thrown for a missing, unreadable or invalid config file. `problems` lists every issue found. */
+export class ConfigError extends Error {
+  readonly problems: readonly string[];
+
+  constructor(source: string, problems: readonly string[]) {
+    super(`Invalid config ${source}:\n${problems.map((p) => `  - ${p}`).join("\n")}`);
+    this.name = "ConfigError";
+    this.problems = problems;
+  }
+}
+
+type JsonObject = Record<string, unknown>;
+
+const MODEL_ID = /^[A-Za-z][\w-]*:\S+$/;
+
+const TOP_LEVEL_KEYS = [
+  "targetRepo",
+  "commands",
+  "models",
+  ...Object.keys(DEFAULT_SETTINGS),
+];
+
+function isObject(value: unknown): value is JsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function describe(value: unknown): string {
+  return JSON.stringify(value) ?? String(value);
+}
+
+function rejectUnknownKeys(
+  obj: JsonObject,
+  allowed: readonly string[],
+  prefix: string,
+  problems: string[],
+): void {
+  for (const key of Object.keys(obj)) {
+    if (!allowed.includes(key)) {
+      problems.push(`${prefix}${key}: unknown setting (allowed: ${allowed.join(", ")})`);
+    }
+  }
+}
+
+/** Returns the object at `value`, or an empty one (with a problem noted) when it is not an object. */
+function readSection(value: unknown, name: string, problems: string[]): JsonObject {
+  if (value === undefined) {
+    return {};
+  }
+  if (!isObject(value)) {
+    problems.push(`${name}: must be an object, got ${describe(value)}`);
+    return {};
+  }
+  return value;
+}
+
+function readString(
+  obj: JsonObject,
+  key: string,
+  label: string,
+  fallback: string,
+  problems: string[],
+): string {
+  const value = obj[key];
+  if (value === undefined) {
+    return fallback;
+  }
+  if (typeof value !== "string" || value.trim() === "") {
+    problems.push(`${label}: must be a non-empty string, got ${describe(value)}`);
+    return fallback;
+  }
+  return value.trim();
+}
+
+function readModelId(
+  obj: JsonObject,
+  key: string,
+  label: string,
+  fallback: string,
+  problems: string[],
+): string {
+  const value = readString(obj, key, label, fallback, problems);
+  if (!MODEL_ID.test(value)) {
+    problems.push(`${label}: must look like "provider:model", got ${describe(value)}`);
+    return fallback;
+  }
+  return value;
+}
+
+type NumericSetting = Exclude<keyof typeof DEFAULT_SETTINGS, "retryFlakyOnce">;
+
+function readNumber(
+  obj: JsonObject,
+  key: NumericSetting,
+  rules: { min: number; integer: boolean },
+  problems: string[],
+): number {
+  const fallback = DEFAULT_SETTINGS[key];
+  const value = obj[key];
+  if (value === undefined) {
+    return fallback;
+  }
+  const kind = rules.integer ? "an integer" : "a number";
+  const valid =
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    (!rules.integer || Number.isInteger(value)) &&
+    value >= rules.min;
+  if (!valid) {
+    problems.push(`${key}: must be ${kind} >= ${rules.min}, got ${describe(value)}`);
+    return fallback;
+  }
+  return value;
+}
+
+function readBoolean(obj: JsonObject, key: "retryFlakyOnce", problems: string[]): boolean {
+  const value = obj[key];
+  if (value === undefined) {
+    return DEFAULT_SETTINGS[key];
+  }
+  if (typeof value !== "boolean") {
+    problems.push(`${key}: must be true or false, got ${describe(value)}`);
+    return DEFAULT_SETTINGS[key];
+  }
+  return value;
+}
+
+function readCommands(raw: unknown, problems: string[]): CommandsConfig {
+  const section = readSection(raw, "commands", problems);
+  rejectUnknownKeys(section, Object.keys(DEFAULT_COMMANDS), "commands.", problems);
+  return {
+    install: readString(section, "install", "commands.install", DEFAULT_COMMANDS.install, problems),
+    build: readString(section, "build", "commands.build", DEFAULT_COMMANDS.build, problems),
+    test: readString(section, "test", "commands.test", DEFAULT_COMMANDS.test, problems),
+  };
+}
+
+function readAgentModels(raw: unknown, agent: AgentName, problems: string[]): AgentModels {
+  const label = `models.${agent}`;
+  const section = readSection(raw, label, problems);
+  rejectUnknownKeys(section, ["model", "fallback"], `${label}.`, problems);
+  const defaults = DEFAULT_MODELS[agent];
+  return {
+    model: readModelId(section, "model", `${label}.model`, defaults.model, problems),
+    fallback: readModelId(section, "fallback", `${label}.fallback`, defaults.fallback, problems),
+  };
+}
+
+function readModels(raw: unknown, problems: string[]): Record<AgentName, AgentModels> {
+  const section = readSection(raw, "models", problems);
+  rejectUnknownKeys(section, AGENT_NAMES, "models.", problems);
+  return {
+    upgrader: readAgentModels(section.upgrader, "upgrader", problems),
+    reviewer: readAgentModels(section.reviewer, "reviewer", problems),
+    reporter: readAgentModels(section.reporter, "reporter", problems),
+  };
+}
+
+function readTargetRepo(obj: JsonObject, baseDir: string, problems: string[]): string {
+  const value = obj.targetRepo;
+  if (typeof value !== "string" || value.trim() === "") {
+    problems.push(
+      value === undefined
+        ? "targetRepo: required (path of the Node.js repository to upgrade)"
+        : `targetRepo: must be a non-empty path string, got ${describe(value)}`,
+    );
+    return "";
+  }
+  return path.resolve(baseDir, value.trim());
+}
+
+/**
+ * Validates parsed JSON and fills in defaults. Collects every problem before throwing,
+ * so one run of the validator shows everything to fix. A relative `targetRepo` is
+ * resolved against `baseDir`.
+ */
+export function parseConfig(
+  raw: unknown,
+  baseDir: string = process.cwd(),
+  source: string = DEFAULT_CONFIG_FILE,
+): NightWatchConfig {
+  if (!isObject(raw)) {
+    throw new ConfigError(source, [`the file must contain a JSON object, got ${describe(raw)}`]);
+  }
+  const problems: string[] = [];
+  rejectUnknownKeys(raw, TOP_LEVEL_KEYS, "", problems);
+
+  const config: NightWatchConfig = {
+    targetRepo: readTargetRepo(raw, baseDir, problems),
+    commands: readCommands(raw.commands, problems),
+    shiftHours: readNumber(raw, "shiftHours", { min: 0.01, integer: false }, problems),
+    scanEveryMinutes: readNumber(raw, "scanEveryMinutes", { min: 1, integer: true }, problems),
+    pauseBetweenJobsSeconds: readNumber(
+      raw,
+      "pauseBetweenJobsSeconds",
+      { min: 0, integer: true },
+      problems,
+    ),
+    maxJobsPerRun: readNumber(raw, "maxJobsPerRun", { min: 1, integer: true }, problems),
+    maxModelCallsPerJob: readNumber(raw, "maxModelCallsPerJob", { min: 1, integer: true }, problems),
+    retryFlakyOnce: readBoolean(raw, "retryFlakyOnce", problems),
+    models: readModels(raw.models, problems),
+  };
+
+  if (problems.length > 0) {
+    throw new ConfigError(source, problems);
+  }
+  return config;
+}
+
+function isNotFound(error: unknown): boolean {
+  return error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOENT";
+}
+
+/** Reads, parses and validates a config file. Relative paths inside it resolve against its folder. */
+export function loadConfig(file: string = DEFAULT_CONFIG_FILE): NightWatchConfig {
+  const resolved = path.resolve(file);
+  let text: string;
+  try {
+    text = readFileSync(resolved, "utf8");
+  } catch (error) {
+    if (isNotFound(error)) {
+      throw new ConfigError(resolved, [
+        `file not found; copy the example ${DEFAULT_CONFIG_FILE} and edit targetRepo`,
+      ]);
+    }
+    throw error;
+  }
+
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new ConfigError(resolved, [`not valid JSON: ${reason}`]);
+  }
+  return parseConfig(raw, path.dirname(resolved), resolved);
+}
