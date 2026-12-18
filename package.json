@@ -2,8 +2,14 @@
   "name": "my-night-shift",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "scripts": {
     "start": "tsx quickstart.ts",
+    "shift": "tsx src/shift.ts",
+    "test": "vitest run --passWithNoTests",
+    "coverage": "vitest run --passWithNoTests --coverage",
     "typecheck": "tsc --noEmit",
     "validate": "omega validate --spec omega.agent.json --json",
     "workflow": "omega workflow run omega.workflow.json --input \"hello\" --json",
@@ -18,7 +24,9 @@
   },
   "devDependencies": {
     "@types/node": "^22.15.21",
+    "@vitest/coverage-v8": "^3.2.4",
     "tsx": "^4.19.4",
-    "typescript": "^5.8.3"
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.4"
   }
 }
