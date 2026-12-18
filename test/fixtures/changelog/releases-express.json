@@ -1,0 +1,65 @@
+[
+  {
+    "id": 1005,
+    "tag_name": "v5.1.0",
+    "name": "5.1.0",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2025-03-31T18:00:00Z",
+    "body": "## What's Changed\r\n\r\n* feat: add support for `Uint8Array` in `res.send()`\r\n* feat: add support for ETag option in `res.sendFile()`\r\n* Deprecated: `res.redirect(url, status)` signature, use `res.redirect(status, url)`\r\n* fix: handle errors thrown in async route handlers"
+  },
+  {
+    "id": 1004,
+    "tag_name": "v5.0.1",
+    "name": "5.0.1",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2024-10-08T18:00:00Z",
+    "body": "## What's Changed\n\n* Update `cookie` to 0.7.1\n* fix: restore `req.query` getter behaviour"
+  },
+  {
+    "id": 1003,
+    "tag_name": "v5.0.0",
+    "name": "5.0.0",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2024-09-10T18:00:00Z",
+    "body": "## Breaking changes\n\n* Removed `app.del()`, use `app.delete()`\n* Removed `res.json(status, obj)` signature\n* Path route matching syntax changed, see the migration guide\n\n## Improvements\n\n* Node.js 18 is now the minimum version"
+  },
+  {
+    "id": 1002,
+    "tag_name": "v5.0.0-beta.3",
+    "name": "5.0.0-beta.3",
+    "draft": false,
+    "prerelease": true,
+    "published_at": "2024-03-25T18:00:00Z",
+    "body": "Third beta of the 5.x line."
+  },
+  {
+    "id": 1001,
+    "tag_name": "v4.21.2",
+    "name": "4.21.2",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2024-12-05T18:00:00Z",
+    "body": "* deps: path-to-regexp@0.1.12"
+  },
+  {
+    "id": 1000,
+    "tag_name": "v5.2.0",
+    "name": "5.2.0",
+    "draft": true,
+    "prerelease": false,
+    "published_at": null,
+    "body": "Unreleased draft"
+  },
+  {
+    "id": 999,
+    "tag_name": "v4.21.1",
+    "name": "4.21.1",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2024-10-08T10:00:00Z",
+    "body": null
+  }
+]

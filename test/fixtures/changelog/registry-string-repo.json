@@ -1,0 +1,5 @@
+{
+  "name": "tiny-lib",
+  "dist-tags": { "latest": "2.0.0" },
+  "repository": "github:acme/tiny-lib"
+}

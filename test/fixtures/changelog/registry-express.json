@@ -1,0 +1,17 @@
+{
+  "_id": "express",
+  "name": "express",
+  "dist-tags": { "latest": "5.1.0" },
+  "description": "Fast, unopinionated, minimalist web framework",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/expressjs/express.git"
+  },
+  "homepage": "https://expressjs.com/",
+  "versions": {
+    "4.21.2": { "name": "express", "version": "4.21.2" },
+    "5.0.0": { "name": "express", "version": "5.0.0" },
+    "5.1.0": { "name": "express", "version": "5.1.0" }
+  }
+}

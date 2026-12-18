@@ -1,0 +1,5 @@
+{
+  "name": "orphan-lib",
+  "dist-tags": { "latest": "1.0.0" },
+  "description": "A package whose metadata has no repository field"
+}
