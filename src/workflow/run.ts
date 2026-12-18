@@ -1,0 +1,641 @@
+// Workflow runner wiring: runs night-watch.workflow.json with Omega's AgentWorkflowRunner and
+// keeps every superstep in a FileWorkflowRunStore, so a run that stops can be resumed.
+// The pure pieces (reading the job facts, the verdict floor, the ledger entry, the run log
+// line of an event, finding an unfinished run) are exported on their own and tested alone.
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  AgentWorkflowRunner,
+  FileWorkflowRunStore,
+  workflowRunCheckpoint,
+  type AgentWorkflow,
+  type AgentWorkflowCheckpoint,
+  type AgentWorkflowRunInput,
+  type AgentWorkflowRunOutput,
+  type AgentWorkflowStreamEvent,
+  type AgentWorkflowStreamEventKind,
+  type JsonObject,
+  type ModelProvider,
+  type ToolDefinition,
+  type ToolRegistry,
+  type WorkflowRunRecord,
+  type WorkflowRunStore,
+  type WorkflowStepHooks,
+} from "@future-agi/omega-core";
+import { loadAgents } from "../agents/index.js";
+import type { NightWatchConfig } from "../core/config.js";
+import { loadLedger, type Ledger, type LedgerEntry } from "../core/ledger.js";
+import { createRunLogger, type LogEvent, type RunLogger } from "../core/log.js";
+import { createModelRuntime, type Env } from "../core/runtime.js";
+import { fetchChangelogTool } from "../tools/changelog.js";
+import { writeReportTool } from "../tools/report.js";
+import { readBaseSha, scanDependenciesTool, SEVERITIES, type ScanJob, type SecurityInfo } from "../tools/scan.js";
+import { runTestsTool, type TestResultKind } from "../tools/tester.js";
+import { applyUpgradeTool } from "../tools/upgrade.js";
+import { branchName, prepareWorktreeTool } from "../tools/worktree.js";
+import {
+  enforceVerdict,
+  preVerdict,
+  type FinalVerdict,
+  type PreVerdict,
+  type RuleId,
+  type TestOutcome,
+  type Verdict,
+} from "../verdict.js";
+
+export const WORKFLOW_ID = "night-watch";
+export const WORKFLOW_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "night-watch.workflow.json");
+export const DEFAULT_STORE_FILE = path.join("state", "workflow-runs.json");
+
+const SCAN_TOOL = "scan_dependencies";
+const REVIEWER_NODE = "reviewer";
+const JUMPS: readonly unknown[] = ["patch", "minor", "major"];
+const TEST_RESULTS: readonly unknown[] = ["pass", "fail", "flaky", "error"];
+
+type Raw = Record<string, unknown>;
+
+function isRecord(value: unknown): value is Raw {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function text(raw: Raw, key: string): string | undefined {
+  const value = raw[key];
+  return typeof value === "string" && value.trim() !== "" ? value : undefined;
+}
+
+/** A model or tool answer may arrive as JSON text. Anything that is not JSON text comes back as it is. */
+function parseJsonText(value: unknown): unknown {
+  if (typeof value !== "string") {
+    return value;
+  }
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+}
+
+/** The `content` of a step output (parsed when it is JSON text), or the output itself when it has none. */
+export function contentOf(output: unknown): unknown {
+  const parsed = parseJsonText(output);
+  return isRecord(parsed) && "content" in parsed ? parseJsonText(parsed.content) : parsed;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Job facts: what the rules need, read from the input of the reviewer step.
+// ---------------------------------------------------------------------------------------------
+
+export interface TestsSummary {
+  result: TestResultKind;
+  outputTail: string;
+}
+
+export interface JobFacts {
+  job: ScanJob;
+  tests: TestsSummary;
+  /** Branch the upgrader made; the standard branch name of the job when it named none. */
+  branch: string;
+  changelogFlags: string[];
+}
+
+function readSecurity(value: unknown): SecurityInfo | null {
+  if (!isRecord(value) || !(SEVERITIES as readonly unknown[]).includes(value.severity)) {
+    return null;
+  }
+  const ids = Array.isArray(value.advisoryIds) ? value.advisoryIds.filter((id): id is string => typeof id === "string") : [];
+  return { severity: value.severity as SecurityInfo["severity"], advisoryIds: ids };
+}
+
+function readJob(value: unknown): ScanJob | undefined {
+  const raw = contentOf(value);
+  if (!isRecord(raw)) {
+    return undefined;
+  }
+  const jobId = text(raw, "jobId");
+  const pkg = text(raw, "pkg");
+  const fromVersion = text(raw, "fromVersion");
+  const toVersion = text(raw, "toVersion");
+  if (jobId === undefined || pkg === undefined || fromVersion === undefined || toVersion === undefined) {
+    return undefined;
+  }
+  if (!JUMPS.includes(raw.jump)) {
+    return undefined;
+  }
+  return { jobId, pkg, fromVersion, toVersion, jump: raw.jump as ScanJob["jump"], security: readSecurity(raw.security) };
+}
+
+function readTests(value: unknown): TestsSummary | undefined {
+  const raw = contentOf(value);
+  if (!isRecord(raw) || !TEST_RESULTS.includes(raw.result)) {
+    return undefined;
+  }
+  return { result: raw.result as TestResultKind, outputTail: typeof raw.outputTail === "string" ? raw.outputTail : "" };
+}
+
+function readUpgrade(value: unknown): { branch: string | undefined; flags: string[] } {
+  const raw = contentOf(value);
+  if (!isRecord(raw)) {
+    return { branch: undefined, flags: [] };
+  }
+  const flags = Array.isArray(raw.breakingFlags) ? raw.breakingFlags.filter((flag): flag is string => typeof flag === "string") : [];
+  return { branch: text(raw, "branch"), flags };
+}
+
+/** Reads `{ job, upgrade, tests }` (the input of the reviewer step). Undefined when the job or the tests are unreadable. */
+export function readReviewInput(nodeInput: unknown): JobFacts | undefined {
+  const input = parseJsonText(nodeInput);
+  if (!isRecord(input)) {
+    return undefined;
+  }
+  const job = readJob(input.job);
+  const tests = readTests(input.tests);
+  if (job === undefined || tests === undefined) {
+    return undefined;
+  }
+  const upgrade = readUpgrade(input.upgrade);
+  return { job, tests, branch: upgrade.branch ?? branchName(job.jobId), changelogFlags: upgrade.flags };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Verdict: the model's answer, held to the floor the rules set.
+// ---------------------------------------------------------------------------------------------
+
+export interface JobDecision {
+  verdict: Verdict;
+  reason: string;
+  source: FinalVerdict["source"];
+  note: string | undefined;
+  flags: RuleId[];
+  listFirst: boolean;
+  /** False when the job has no verdict worth keeping (tests could not run): it is not recorded, so a later run retries it. */
+  finished: boolean;
+}
+
+function firstLine(value: string): string {
+  const line = value.split(/\r?\n/).find((candidate) => candidate.trim() !== "");
+  return (line ?? "no output").trim().slice(0, 200);
+}
+
+function unfinished(reason: string): JobDecision {
+  return { verdict: "review", reason, source: "rules", note: reason, flags: [], listFirst: false, finished: false };
+}
+
+function reasonFor(final: FinalVerdict, pre: PreVerdict, modelReason: unknown): string {
+  if (final.source === "model" && typeof modelReason === "string" && modelReason.trim() !== "") {
+    return modelReason.trim();
+  }
+  const fired = pre.reasons.filter((rule) => rule.verdict === final.verdict).map((rule) => rule.reason);
+  return fired.length > 0 ? fired.join("; ") : (final.note ?? "no reason given");
+}
+
+/** Runs the rules on the job facts and holds the reviewer's `modelContent` to them (`enforceVerdict`). */
+export function decideJob(facts: JobFacts | undefined, modelContent: unknown): JobDecision {
+  if (facts === undefined) {
+    return unfinished("the job facts could not be read, so the verdict rules could not run");
+  }
+  if (facts.tests.result === "error") {
+    return unfinished(`the tests gave no result: ${firstLine(facts.tests.outputTail)}`);
+  }
+  const outcome: TestOutcome = facts.tests.result;
+  const pre = preVerdict({ outcome }, facts.job.jump, facts.job.security, facts.changelogFlags);
+  const model = isRecord(modelContent) ? modelContent : {};
+  const final = enforceVerdict(model.verdict, pre);
+  return {
+    verdict: final.verdict,
+    reason: reasonFor(final, pre, model.reason),
+    source: final.source,
+    note: final.note,
+    flags: pre.flags,
+    listFirst: pre.listFirst,
+    finished: true,
+  };
+}
+
+/** Writes a finished job to the ledger. Returns undefined for a job that is not finished. */
+export function recordFinishedJob(
+  ledger: Pick<Ledger, "record">,
+  baseSha: string,
+  facts: JobFacts,
+  decision: JobDecision,
+): LedgerEntry | undefined {
+  if (!decision.finished) {
+    return undefined;
+  }
+  return ledger.record({
+    jobId: facts.job.jobId,
+    baseSha,
+    verdict: decision.verdict,
+    reason: decision.reason,
+    branch: facts.branch,
+  });
+}
+
+/** The reviewer's answer after enforcement: what the reporter reads as `nodes.reviewer.content`. */
+export function decisionContent(modelContent: unknown, decision: JobDecision): JsonObject {
+  const content: JsonObject = {
+    verdict: decision.verdict,
+    reason: decision.reason,
+    source: decision.source,
+    flags: [...decision.flags],
+    listFirst: decision.listFirst,
+    finished: decision.finished,
+  };
+  if (decision.note !== undefined) {
+    content.note = decision.note;
+  }
+  const risk = isRecord(modelContent) ? modelContent.risk : undefined;
+  if (typeof risk === "string") {
+    content.risk = risk;
+  }
+  return content;
+}
+
+function replaceContent(output: unknown, content: JsonObject): JsonObject {
+  const parsed = parseJsonText(output);
+  return isRecord(parsed) && "content" in parsed ? { ...(parsed as JsonObject), content } : content;
+}
+
+type AfterNode = NonNullable<WorkflowStepHooks["afterNode"]>;
+
+export interface ReviewerHookDeps {
+  ledger: Pick<Ledger, "record">;
+  /** The commit the scan judged; read lazily, only for a finished job. */
+  baseSha: () => Promise<string>;
+  logger: Pick<RunLogger, "log">;
+}
+
+/** The `afterNode` hook of the reviewer step: enforces the verdict floor, records the job, replaces the step output. */
+export function createReviewerHook(deps: ReviewerHookDeps): AfterNode {
+  return async (ctx, outcome) => {
+    if (ctx.node.id !== REVIEWER_NODE) {
+      return undefined;
+    }
+    const facts = readReviewInput(ctx.nodeInput);
+    const modelContent = contentOf(outcome.output);
+    const decision = decideJob(facts, modelContent);
+    if (facts !== undefined && decision.finished) {
+      recordFinishedJob(deps.ledger, await deps.baseSha(), facts, decision);
+    }
+    deps.logger.log({
+      event: "STEP END",
+      agent: REVIEWER_NODE,
+      job: facts?.job.jobId,
+      step: "verdict",
+      outcome: decision.finished ? decision.verdict.toUpperCase() : "UNFINISHED",
+      message: decision.note,
+    });
+    return { output: replaceContent(outcome.output, decisionContent(modelContent, decision)) };
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Run log: one line per step start and end, handoff and error.
+// ---------------------------------------------------------------------------------------------
+
+type EventToLog = (event: AgentWorkflowStreamEvent) => LogEvent | undefined;
+
+function nodeOf(event: AgentWorkflowStreamEvent): string {
+  return event.nodeId ?? "workflow";
+}
+
+function whereOf(event: AgentWorkflowStreamEvent): string {
+  return [...(event.path ?? []), event.nodeId].filter((part): part is string => part !== undefined).join("/");
+}
+
+function durationOf(event: AgentWorkflowStreamEvent): number | undefined {
+  const { step } = event;
+  return step === undefined ? undefined : Date.parse(step.endedAt) - Date.parse(step.startedAt);
+}
+
+function handoffOf(event: AgentWorkflowStreamEvent): LogEvent | undefined {
+  const from = event.currentNodeIds ?? [];
+  const to = event.nextNodeIds ?? [];
+  if (to.length === 0) {
+    return undefined;
+  }
+  return { event: "HANDOFF", agent: "workflow", step: whereOf(event), message: `${from.join(", ")} -> ${to.join(", ")}` };
+}
+
+const EVENT_LOGS: Partial<Record<AgentWorkflowStreamEventKind, EventToLog>> = {
+  "workflow.started": (e) => ({ event: "RUN START", agent: "workflow", step: whereOf(e), message: e.workflowId }),
+  "workflow.step.started": (e) => ({ event: "STEP START", agent: nodeOf(e), step: whereOf(e), message: e.nodeKind }),
+  "workflow.step.finished": (e) => ({
+    event: "STEP END",
+    agent: nodeOf(e),
+    step: whereOf(e),
+    outcome: "OK",
+    durationMs: durationOf(e),
+  }),
+  "workflow.step.retrying": (e) => ({
+    event: "ERROR",
+    agent: nodeOf(e),
+    step: whereOf(e),
+    outcome: "RETRY",
+    message: e.error,
+  }),
+  "workflow.step.failed": (e) => ({
+    event: "ERROR",
+    agent: nodeOf(e),
+    step: whereOf(e),
+    outcome: "FAILED",
+    durationMs: durationOf(e),
+    message: e.error,
+  }),
+  "workflow.step.waiting": (e) => ({ event: "STOPPED", agent: nodeOf(e), step: whereOf(e), outcome: "WAITING" }),
+  "workflow.checkpointed": handoffOf,
+  "workflow.subgraph.checkpointed": handoffOf,
+  "workflow.waiting": (e) => ({ event: "STOPPED", agent: "workflow", step: whereOf(e), outcome: "WAITING" }),
+  "workflow.failed": (e) => ({ event: "ERROR", agent: "workflow", step: whereOf(e), outcome: "FAILED", message: e.error }),
+};
+
+/** The run-log line for a runner event, or undefined for an event the log leaves out (model stream chunks, ...). */
+export function logEventFor(event: AgentWorkflowStreamEvent): LogEvent | undefined {
+  return EVENT_LOGS[event.kind]?.(event);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Run store: every checkpoint is appended as it is made; the finished run replaces the record.
+// ---------------------------------------------------------------------------------------------
+
+export type RunStore = WorkflowRunStore & Required<Pick<WorkflowRunStore, "appendCheckpoint">>;
+
+function statusOfPhase(phase: AgentWorkflowCheckpoint["phase"]): AgentWorkflowRunOutput["status"] {
+  if (phase === "failed") {
+    return "failed";
+  }
+  return phase === "finished" ? "succeeded" : "waiting";
+}
+
+interface CheckpointSaverOptions {
+  store: RunStore;
+  workflow: AgentWorkflow;
+  input: AgentWorkflowRunInput;
+  startedAt: string;
+  /** The record to keep appending to (a resumed run); the run's own id when absent. */
+  recordId?: string | undefined;
+}
+
+type OnCheckpoint = NonNullable<ConstructorParameters<typeof AgentWorkflowRunner>[0]>["onCheckpoint"];
+
+/** Appends each checkpoint of the top-level run to the store. Checkpoints of child runs are left to their parent step. */
+function createCheckpointSaver(options: CheckpointSaverOptions): NonNullable<OnCheckpoint> {
+  let recordId = options.recordId;
+  let first = recordId === undefined;
+  return async (checkpoint, context) => {
+    if (context.workflowId !== options.workflow.id) {
+      return;
+    }
+    recordId ??= context.workflowRunId;
+    await options.store.appendCheckpoint({
+      workflow: options.workflow,
+      input: options.input,
+      runId: recordId,
+      workflowId: context.workflowId,
+      traceId: context.traceId,
+      status: statusOfPhase(checkpoint.phase),
+      startedAt: options.startedAt,
+      endedAt: checkpoint.createdAt,
+      supersteps: checkpoint.superstep + 1,
+      checkpoint,
+      isFirst: first,
+    });
+    first = false;
+  };
+}
+
+/**
+ * The newest stored run that stopped before it finished (status `waiting`: a crash, a drain or a
+ * breakpoint left its last checkpoint behind). A `failed` run is not picked up on its own.
+ */
+export async function findUnfinishedRun(store: Pick<WorkflowRunStore, "list">): Promise<WorkflowRunRecord | undefined> {
+  const waiting = await store.list("waiting");
+  return waiting
+    .filter((record) => record.workflowId === WORKFLOW_ID && record.run.checkpoints.length > 0)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Wiring.
+// ---------------------------------------------------------------------------------------------
+
+export interface RunOptions {
+  config: NightWatchConfig;
+  /** The run store file. Defaults to `state/workflow-runs.json`. Ignored when `store` is given. */
+  storePath?: string;
+  store?: RunStore;
+  /** Name of the run in logs and the report. Defaults to a timestamp. A resume keeps the name of the run it continues. */
+  runId?: string;
+  /** Folder of the run log. Defaults to `runs`. */
+  logDir?: string;
+  /** Ledger file. Defaults to `state/ledger.json`. */
+  ledgerFile?: string;
+  /** Defaults to the workflow file next to this module (a resume defaults to the stored definition). */
+  workflow?: AgentWorkflow;
+  env?: Env;
+  /** Replaceable in tests. */
+  createProvider?: (modelId: string, options: { apiKey: string }) => ModelProvider;
+  /** Replaceable in tests; defaults to `git rev-parse HEAD` in the target. */
+  readBaseSha?: (repo: string) => Promise<string>;
+  signal?: AbortSignal;
+}
+
+export interface RunResult {
+  /** The name of the run in logs and the report. */
+  runId: string;
+  /** The id of the run's record in the store. */
+  recordId: string;
+  output: AgentWorkflowRunOutput;
+  logPath: string;
+}
+
+/** Every tool the workflow's steps and agents call. */
+export const WORKFLOW_TOOLS: readonly ToolDefinition[] = [
+  scanDependenciesTool,
+  prepareWorktreeTool,
+  applyUpgradeTool,
+  fetchChangelogTool,
+  runTestsTool,
+  writeReportTool,
+] as unknown as readonly ToolDefinition[];
+
+export function registerTools(registry: Pick<ToolRegistry, "register">): void {
+  for (const definition of WORKFLOW_TOOLS) {
+    registry.register(definition);
+  }
+}
+
+export function loadWorkflow(file: string = WORKFLOW_FILE): AgentWorkflow {
+  return JSON.parse(readFileSync(file, "utf8")) as AgentWorkflow;
+}
+
+function defaultRunId(now: Date = new Date()): string {
+  return `night-watch-${now.toISOString().replaceAll(/\D/g, "").slice(0, 17)}`;
+}
+
+function openStore(options: RunOptions): RunStore {
+  return options.store ?? new FileWorkflowRunStore(options.storePath ?? DEFAULT_STORE_FILE);
+}
+
+function baseShaOf(content: unknown): string | undefined {
+  const parsed = parseJsonText(content);
+  return isRecord(parsed) && parsed.ok === true ? text(parsed, "baseSha") : undefined;
+}
+
+/** The commit the scan judged: noted when the scout step finishes, read from the target when a resume skipped that step. */
+function createBaseShaSource(repo: string, read: (repo: string) => Promise<string>) {
+  let known: string | undefined;
+  return {
+    remember(sha: string | undefined): void {
+      known = sha ?? known;
+    },
+    async get(): Promise<string> {
+      known ??= await read(repo);
+      return known;
+    },
+  };
+}
+
+function createStepHooks(options: RunOptions, ledger: Ledger, logger: RunLogger): WorkflowStepHooks {
+  const baseSha = createBaseShaSource(options.config.targetRepo, options.readBaseSha ?? readBaseSha);
+  return {
+    // The scout runs against the configured target, not whatever night-watch.config.json says.
+    beforeToolNode: (ctx) =>
+      ctx.toolName === SCAN_TOOL
+        ? { arguments: { targetRepo: options.config.targetRepo, maxJobs: options.config.maxJobsPerRun } }
+        : undefined,
+    afterToolNode: (ctx, result) => {
+      if (ctx.toolName === SCAN_TOOL) {
+        baseSha.remember(baseShaOf(result.content));
+      }
+    },
+    afterNode: createReviewerHook({ ledger, baseSha: () => baseSha.get(), logger }),
+  };
+}
+
+interface Session {
+  runner: AgentWorkflowRunner;
+  store: RunStore;
+  logger: RunLogger;
+}
+
+interface SessionPlan {
+  runId: string;
+  workflow: AgentWorkflow;
+  input: AgentWorkflowRunInput;
+  store: RunStore;
+  recordId?: string;
+}
+
+function openSession(options: RunOptions, plan: SessionPlan): Session {
+  const logger = createRunLogger({ runId: plan.runId, dir: options.logDir });
+  const ledger = loadLedger({ file: options.ledgerFile, logger });
+  const models = createModelRuntime({
+    config: options.config,
+    env: options.env,
+    logger,
+    createProvider: options.createProvider,
+  });
+  registerTools(models.runtime.tools);
+  const runner = new AgentWorkflowRunner({
+    runtime: models.runtime,
+    agents: Object.values(loadAgents(options.config)),
+    durability: "sync",
+    onEvent: (event) => {
+      const entry = logEventFor(event);
+      if (entry !== undefined) {
+        logger.log(entry);
+      }
+    },
+    onCheckpoint: createCheckpointSaver({
+      store: plan.store,
+      workflow: plan.workflow,
+      input: plan.input,
+      startedAt: new Date().toISOString(),
+      recordId: plan.recordId,
+    }),
+    stepHooks: createStepHooks(options, ledger, logger),
+  });
+  return { runner, store: plan.store, logger };
+}
+
+function withSignal(input: AgentWorkflowRunInput, signal: AbortSignal | undefined): AgentWorkflowRunInput {
+  return signal === undefined ? input : { ...input, signal };
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function settle(
+  session: Session,
+  plan: SessionPlan,
+  run: () => Promise<AgentWorkflowRunOutput>,
+  createdAt?: string,
+): Promise<RunResult> {
+  let output: AgentWorkflowRunOutput;
+  try {
+    output = await run();
+  } catch (error) {
+    session.logger.log({ event: "ERROR", agent: "workflow", outcome: "FAILED", message: messageOf(error) });
+    throw error;
+  }
+  const recordId = plan.recordId ?? output.id;
+  await session.store.save({
+    workflow: plan.workflow,
+    input: plan.input,
+    run: { ...output, id: recordId },
+    metadata: { runId: plan.runId },
+    createdAt,
+  });
+  return { runId: plan.runId, recordId, output, logPath: session.logger.logPath };
+}
+
+/** Starts a new run of the night-watch workflow. Resolves with the run's output, whatever its status. */
+export async function startRun(options: RunOptions): Promise<RunResult> {
+  const runId = options.runId ?? defaultRunId();
+  const workflow = options.workflow ?? loadWorkflow();
+  const input: AgentWorkflowRunInput = {
+    input: { runId, targetRepo: options.config.targetRepo },
+    metadata: { runId },
+  };
+  const plan: SessionPlan = { runId, workflow, input, store: openStore(options) };
+  const session = openSession(options, plan);
+  session.logger.log({ event: "RUN START", agent: "workflow", message: `${workflow.id} ${runId}` });
+  return settle(session, plan, () => session.runner.run(workflow, withSignal(input, options.signal)));
+}
+
+function runIdOf(record: WorkflowRunRecord): string {
+  const stored = record.metadata?.runId;
+  return typeof stored === "string" ? stored : record.id;
+}
+
+/** Continues a stored run from its latest checkpoint; steps that finished are not run again. */
+export async function resumeRun(runId: string, options: RunOptions): Promise<RunResult> {
+  const store = openStore(options);
+  const record = await store.get(runId);
+  if (record === undefined) {
+    throw new Error(`No stored run ${JSON.stringify(runId)}`);
+  }
+  const checkpoint = workflowRunCheckpoint(record, "latest");
+  const workflow = options.workflow ?? record.workflow;
+  const plan: SessionPlan = { runId: runIdOf(record), workflow, input: record.input, store, recordId: record.id };
+  const session = openSession(options, plan);
+  session.logger.log({
+    event: "RESUMED",
+    agent: "workflow",
+    message: `${workflow.id} from superstep ${checkpoint.superstep + 1} of ${record.id}`,
+  });
+  return settle(
+    session,
+    plan,
+    () =>
+      session.runner.resume(workflow, withSignal(record.input, options.signal), {
+        checkpoint,
+        previousSteps: record.run.steps,
+        previousCheckpoints: record.run.checkpoints,
+        runId: record.id,
+      }),
+    record.createdAt,
+  );
+}
