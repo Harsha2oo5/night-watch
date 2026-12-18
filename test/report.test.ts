@@ -64,6 +64,13 @@ describe("file names", () => {
     expect(safeRunId("a".repeat(100))).toHaveLength(64);
   });
 
+  it("handles long adversarial run ids in linear time", () => {
+    const started = Date.now();
+    expect(safeRunId(`${"-.".repeat(50_000)}x${".".repeat(100_000)}!`)).toBe("x");
+    expect(() => safeRunId(".".repeat(200_000))).toThrow(/Invalid run id/);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
   it("rejects an empty run id and a bad date", () => {
     expect(() => safeRunId("///")).toThrow(/Invalid run id/);
     expect(() => reportFileName("run", "18-12-2026")).toThrow(/Invalid report date/);
@@ -127,6 +134,18 @@ describe("renderReport", () => {
   it("orders jobs of the same kind by package name", () => {
     const sorted = renderReport(input({ jobs: [job({ package: "b" }), job({ package: "a" })] }), "2026-12-18");
     expect(sorted.indexOf("| a |")).toBeLessThan(sorted.indexOf("| b |"));
+  });
+});
+
+describe("renderReport with adversarial whitespace", () => {
+  it("collapses long whitespace runs without backtracking", () => {
+    const reason = `a${" ".repeat(100_000)}b${" \t".repeat(50_000)}`;
+    const started = Date.now();
+    const text = renderReport(input({ jobs: [job({ reason })] }), "2026-12-18");
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(text).toContain("a");
+    const collapsed = renderReport(input({ jobs: [job({ reason: "a \n \n b" })] }), "2026-12-18");
+    expect(collapsed).toContain("| a b |");
   });
 });
 

@@ -49,9 +49,22 @@ const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const UNSAFE_CHARS = /[^A-Za-z0-9._-]+/g;
 const MAX_RUN_ID_LENGTH = 64;
 
+/** Strips leading and trailing characters from `chars` in one linear pass. */
+function trimEdgeChars(text: string, chars: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && chars.includes(text.charAt(start))) {
+    start += 1;
+  }
+  while (end > start && chars.includes(text.charAt(end - 1))) {
+    end -= 1;
+  }
+  return text.slice(start, end);
+}
+
 /** Turns a run id into one safe file name segment. */
 export function safeRunId(runId: string): string {
-  const cleaned = runId.replaceAll(UNSAFE_CHARS, "-").replaceAll(/^[-.]+|[-.]+$/g, "");
+  const cleaned = trimEdgeChars(runId.replaceAll(UNSAFE_CHARS, "-"), "-.");
   if (cleaned === "") {
     throw new Error(`Invalid run id ${JSON.stringify(runId)}: it needs letters or digits`);
   }
@@ -79,7 +92,11 @@ export function formatDuration(ms: number): string {
 
 /** Keeps a value on one table row: no line breaks, and `|` escaped. */
 function cell(text: string | undefined): string {
-  const value = (text ?? "").replaceAll(/\s*[\r\n]+\s*/g, " ").trim();
+  const value = (text ?? "")
+    .split(/[\r\n]+/)
+    .map((part) => part.trim())
+    .filter((part) => part !== "")
+    .join(" ");
   return value === "" ? "-" : value.replaceAll("|", "\\|");
 }
 
