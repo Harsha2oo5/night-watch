@@ -91,7 +91,7 @@ const GIT_MAX_BUFFER = 16 * 1024 * 1024;
  * Runs git with an argument array, so nothing is parsed by a shell. Only local commands
  * are used here: nothing in this module contacts or pushes to a remote.
  */
-async function git(cwd: string, args: readonly string[]): Promise<string> {
+export async function git(cwd: string, args: readonly string[]): Promise<string> {
   try {
     const { stdout } = await execFileAsync("git", [...args], {
       cwd,
