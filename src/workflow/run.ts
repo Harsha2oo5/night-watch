@@ -30,7 +30,7 @@ import { createRunLogger, type LogEvent, type RunLogger } from "../core/log.js";
 import { memoryLines, recordToolOutcome, withMemories, type TeamMemory } from "../core/memory.js";
 import { createModelRuntime, type Env } from "../core/runtime.js";
 import { fetchChangelogTool } from "../tools/changelog.js";
-import { writeReportTool } from "../tools/report.js";
+import { createReportTool, writeReportTool } from "../tools/report.js";
 import { readBaseSha, scanDependenciesTool, SEVERITIES, type ScanJob, type SecurityInfo } from "../tools/scan.js";
 import { runTestsTool, type TestResultKind } from "../tools/tester.js";
 import { applyUpgradeTool } from "../tools/upgrade.js";
@@ -560,6 +560,21 @@ export function createMemoryHook(deps: MemoryHookDeps): AfterNode {
   };
 }
 
+/** The run's tools: `options.tools` (or the defaults), taught by the team memory when the run has one. */
+function toolsFor(options: RunOptions, logger: RunLogger): readonly ToolDefinition[] | undefined {
+  const { memory } = options;
+  if (memory === undefined) {
+    return options.tools;
+  }
+  // The default report tool lists what the team remembered; a caller's own tools bring their own.
+  const base =
+    options.tools ??
+    WORKFLOW_TOOLS.map((definition) =>
+      definition.name === writeReportTool.name ? (createReportTool({ memories: () => memory.notes() }) as unknown as ToolDefinition) : definition,
+    );
+  return withMemory(base, { memory, repo: path.basename(options.config.targetRepo), logger });
+}
+
 function defaultRunId(now: Date = new Date()): string {
   return `night-watch-${now.toISOString().replaceAll(/\D/g, "").slice(0, 17)}`;
 }
@@ -643,15 +658,7 @@ function openSession(options: RunOptions, plan: SessionPlan): Session {
     logger,
     createProvider: options.createProvider,
   });
-  const tools =
-    options.memory === undefined
-      ? options.tools
-      : withMemory(options.tools ?? WORKFLOW_TOOLS, {
-          memory: options.memory,
-          repo: path.basename(options.config.targetRepo),
-          logger,
-        });
-  registerTools(models.runtime.tools, tools);
+  registerTools(models.runtime.tools, toolsFor(options, logger));
   const runner = new AgentWorkflowRunner({
     runtime: models.runtime,
     agents: Object.values(loadAgents(options.config)),

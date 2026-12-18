@@ -8,6 +8,7 @@ import { FileWorkflowRunStore, workflowRunCheckpoint, type WorkflowRunRecord } f
 import { loadConfig, type NightWatchConfig } from "./core/config.js";
 import { loadLedger, type LedgerEntry } from "./core/ledger.js";
 import { createRunLogger, type RunLogger } from "./core/log.js";
+import { openTeamMemory, type TeamMemory } from "./core/memory.js";
 import { installShutdown } from "./core/shutdown.js";
 import { writeReport, type ReportJob } from "./tools/report.js";
 import {
@@ -229,6 +230,8 @@ export interface FinalReportOptions {
   ledgerFile?: string;
   reportsDir?: string;
   now?: () => number;
+  /** The team memory of the shift: its notes become the report's "What the team remembered" section. */
+  memory?: Pick<TeamMemory, "notes">;
 }
 
 function reportJobOf(entry: LedgerEntry): ReportJob {
@@ -246,6 +249,7 @@ function reportJobOf(entry: LedgerEntry): ReportJob {
 /** Writes the morning report of the whole shift from the ledger; returns the note for SHIFT END. */
 export function createFinalReport(options: FinalReportOptions): () => string {
   const now = options.now ?? Date.now;
+  const { memory } = options;
   return () => {
     const ledger = loadLedger(options.ledgerFile === undefined ? {} : { file: options.ledgerFile });
     const since = new Date(options.startedAt).toISOString();
@@ -260,7 +264,10 @@ export function createFinalReport(options: FinalReportOptions): () => string {
         jobs,
         summary: { jobsDone: jobs.length - skipped, unfinished: 0, skipped, durationMs: now() - options.startedAt },
       },
-      options.reportsDir === undefined ? {} : { reportsDir: options.reportsDir },
+      {
+        ...(options.reportsDir === undefined ? {} : { reportsDir: options.reportsDir }),
+        ...(memory === undefined ? {} : { memories: () => memory.notes() }),
+      },
     );
     return `report ${result.path}`;
   };
@@ -275,13 +282,14 @@ async function main(): Promise<void> {
   const runId = shiftRunId();
   const logger = createRunLogger({ runId });
   const shutdown = installShutdown({ logger });
+  const memory = openTeamMemory();
   console.log(`night-watch shift: logging to ${logger.logPath} (Ctrl+C stops safely)`);
   const result = await runShift({
     config,
     logger,
     drain: shutdown.drain,
-    runner: createRunner({ config, drain: shutdown.drain }),
-    writeFinalReport: createFinalReport({ runId, startedAt: Date.now() }),
+    runner: createRunner({ config, drain: shutdown.drain, memory }),
+    writeFinalReport: createFinalReport({ runId, startedAt: Date.now(), memory }),
   });
   if (result.reason === "stopped") {
     shutdown.finish();

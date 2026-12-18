@@ -2,8 +2,10 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { MemoryFact, MemoryNotes } from "../src/core/memory.js";
 import {
   DEFAULT_REPORTS_DIR,
+  MAX_REPORTED_MEMORIES,
   createReportTool,
   formatDuration,
   renderReport,
@@ -204,6 +206,57 @@ describe("writeReport", () => {
     expect(() => writeReport(input({ runId: "..." }), { reportsDir: dir })).toThrow(/Invalid run id/);
     expect(() => writeReport(input({ date: "tomorrow" }), { reportsDir: dir })).toThrow(/Invalid report date/);
     expect(readdirSync(dir)).toEqual([]);
+  });
+});
+
+describe("What the team remembered", () => {
+  const flaky: MemoryFact = { id: "m1", package: "express", kind: "flaky", text: "express: tests are flaky in shop", at: "2026-12-01T00:00:00.000Z" };
+  const peer: MemoryFact = { id: "m2", package: "react-dom", kind: "peer", text: "react-dom needs a peer upgrade of react", at: "2026-12-02T00:00:00.000Z" };
+
+  function section(text: string): string {
+    const start = text.indexOf("## What the team remembered");
+    return start < 0 ? "" : text.slice(start, text.indexOf("## Run summary"));
+  }
+
+  it("lists the memories added and used, an added one once, before the run summary", () => {
+    const text = renderReport(input(), "2026-12-18", { added: [flaky], used: [flaky, peer] });
+    const listed = section(text);
+    expect(listed).toContain("- express: tests are flaky in shop (new)");
+    expect(listed).toContain("- react-dom needs a peer upgrade of react (used)");
+    expect(listed.match(/express: tests are flaky/g)).toHaveLength(1);
+    expect(listed).toContain("hints, not facts");
+  });
+
+  it("says so when nothing was remembered or used", () => {
+    expect(section(renderReport(input(), "2026-12-18", { added: [], used: [] }))).toContain("Nothing new was remembered or used.");
+  });
+
+  it("caps the list and counts the rest", () => {
+    const many = Array.from({ length: MAX_REPORTED_MEMORIES + 3 }, (_, n) => ({ ...flaky, id: `m${n}`, text: `fact ${n}` }));
+    const listed = section(renderReport(input(), "2026-12-18", { added: many, used: [] }));
+    expect(listed.match(/\(new\)/g)).toHaveLength(MAX_REPORTED_MEMORIES);
+    expect(listed).toContain("- and 3 more");
+  });
+
+  it("keeps the report as it was when no memory is given", () => {
+    expect(renderReport(input(), "2026-12-18")).not.toContain("What the team remembered");
+  });
+
+  it("writes the section from the notes at the time of writing, redacted", () => {
+    let notes: MemoryNotes = { added: [], used: [] };
+    const reportTool = createReportTool({ reportsDir: dir, memories: () => notes });
+    notes = { added: [{ ...flaky, text: `leaked token=hunter2value ${FAKE_KEY}` }], used: [peer] };
+    const text = readFileSync(writeReport(input(), { reportsDir: dir, memories: () => notes }).path, "utf8");
+
+    expect(reportTool.name).toBe("write_report");
+    expect(text).toContain("- react-dom needs a peer upgrade of react (used)");
+    expect(text).not.toContain("hunter2value");
+    expect(text).not.toContain(FAKE_KEY);
+  });
+
+  it("keeps a memory on one line", () => {
+    const text = renderReport(input(), "2026-12-18", { added: [{ ...flaky, text: "a | b\nc" }], used: [] });
+    expect(section(text)).toContain("- a \\| b c (new)");
   });
 });
 

@@ -5,6 +5,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { tool } from "@future-agi/omega-core";
 import { writeFileAtomic } from "../core/ledger.js";
+import type { MemoryNotes } from "../core/memory.js";
 import { redact } from "../core/redact.js";
 
 export const DEFAULT_REPORTS_DIR = "reports";
@@ -177,8 +178,36 @@ function runSummaryLines(summary: RunSummary): string[] {
   ];
 }
 
+/** Most memories listed in the report; the rest are counted. */
+export const MAX_REPORTED_MEMORIES = 10;
+
+/** The remembered facts of the run, added ones first; a fact that was added and used is listed once, as added. */
+function memoryEntries(notes: MemoryNotes): string[] {
+  const addedIds = new Set(notes.added.map((fact) => fact.id));
+  return [
+    ...notes.added.map((fact) => `- ${cell(fact.text)} (new)`),
+    ...notes.used.filter((fact) => !addedIds.has(fact.id)).map((fact) => `- ${cell(fact.text)} (used)`),
+  ];
+}
+
+function memorySection(notes: MemoryNotes): string[] {
+  const entries = memoryEntries(notes);
+  const heading = ["", "## What the team remembered", ""];
+  if (entries.length === 0) {
+    return [...heading, "Nothing new was remembered or used."];
+  }
+  const more = entries.length - MAX_REPORTED_MEMORIES;
+  return [
+    ...heading,
+    "Notes the team keeps across nights. They are hints, not facts.",
+    "",
+    ...entries.slice(0, MAX_REPORTED_MEMORIES),
+    ...(more > 0 ? [`- and ${more} more`] : []),
+  ];
+}
+
 /** The report text, not yet redacted. Pure: the same input always gives the same text. */
-export function renderReport(input: ReportInput, date: string): string {
+export function renderReport(input: ReportInput, date: string, memories?: MemoryNotes): string {
   const lines = [
     `# Night Watch morning report, ${date}`,
     "",
@@ -194,6 +223,9 @@ export function renderReport(input: ReportInput, date: string): string {
   if (jobsWith(input.jobs, "skipped").length > 0) {
     lines.push(...sectionLines(input.jobs, "skipped"));
   }
+  if (memories !== undefined) {
+    lines.push(...memorySection(memories));
+  }
   lines.push(...runSummaryLines(input.summary), "");
   return lines.join("\n");
 }
@@ -203,6 +235,8 @@ export interface ReportOptions {
   reportsDir?: string;
   /** Clock for the default date, replaceable in tests. */
   now?: () => Date;
+  /** What the team added to its memory and used; adds a "What the team remembered" section. Left out when absent. */
+  memories?: () => MemoryNotes;
 }
 
 /**
@@ -210,10 +244,10 @@ export interface ReportOptions {
  * same file, so the call is idempotent. Never writes outside `reportsDir`.
  */
 export function writeReport(input: ReportInput, options: ReportOptions = {}): ReportResult {
-  const { reportsDir = DEFAULT_REPORTS_DIR, now = () => new Date() } = options;
+  const { reportsDir = DEFAULT_REPORTS_DIR, now = () => new Date(), memories } = options;
   const date = input.date ?? now().toISOString().slice(0, 10);
   const file = path.resolve(reportsDir, reportFileName(input.runId, date));
-  const text = redact(renderReport(input, date));
+  const text = redact(renderReport(input, date, memories?.()));
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileAtomic(file, text);
   return { path: file, bytes: Buffer.byteLength(text, "utf8"), counts: countJobs(input.jobs) };
