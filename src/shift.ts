@@ -268,11 +268,13 @@ function reportJobOf(entry: LedgerEntry): ReportJob {
   const at = entry.jobId.lastIndexOf("@");
   return {
     package: at > 0 ? entry.jobId.slice(0, at) : entry.jobId,
-    from: "",
+    from: entry.fromVersion ?? "-",
     to: at > 0 ? entry.jobId.slice(at + 1) : "",
     verdict: entry.verdict,
     reason: entry.reason,
     branch: entry.branch,
+    ...(entry.securityFix === true ? { securityFix: true } : {}),
+    ...(entry.testMs === undefined ? {} : { testMs: entry.testMs }),
   };
 }
 

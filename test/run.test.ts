@@ -178,6 +178,7 @@ describe("recordFinishedJob", () => {
       verdict: "review",
       reason: "major",
       branch: "night-watch/express-5.1.0",
+      fromVersion: "4.19.0",
     });
     recordFinishedJob(ledger, SHA, input, decision);
     expect(ledger.list()).toHaveLength(1);

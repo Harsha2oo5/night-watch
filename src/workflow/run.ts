@@ -90,6 +90,8 @@ export function contentOf(output: unknown): unknown {
 export interface TestsSummary {
   result: TestResultKind;
   outputTail: string;
+  /** How long the tests took, in milliseconds, when the tester said. */
+  durationMs?: number;
 }
 
 export interface JobFacts {
@@ -131,7 +133,14 @@ function readTests(value: unknown): TestsSummary | undefined {
   if (!isRecord(raw) || !TEST_RESULTS.includes(raw.result)) {
     return undefined;
   }
-  return { result: raw.result as TestResultKind, outputTail: typeof raw.outputTail === "string" ? raw.outputTail : "" };
+  const summary: TestsSummary = {
+    result: raw.result as TestResultKind,
+    outputTail: typeof raw.outputTail === "string" ? raw.outputTail : "",
+  };
+  if (typeof raw.durationMs === "number" && Number.isFinite(raw.durationMs) && raw.durationMs >= 0) {
+    summary.durationMs = Math.round(raw.durationMs);
+  }
+  return summary;
 }
 
 function readUpgrade(value: unknown): { branch: string | undefined; flags: string[] } {
@@ -229,6 +238,9 @@ export function recordFinishedJob(
     verdict: decision.verdict,
     reason: decision.reason,
     branch: facts.branch,
+    fromVersion: facts.job.fromVersion,
+    ...(facts.job.security === null ? {} : { securityFix: true }),
+    ...(facts.tests.durationMs === undefined ? {} : { testMs: facts.tests.durationMs }),
   });
 }
 

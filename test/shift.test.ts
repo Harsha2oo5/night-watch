@@ -329,7 +329,7 @@ describe("final report", () => {
     const ledger = loadLedger({ file: ledgerFile });
     const base = { baseSha: SHA, branch: "" };
     ledger.record({ ...base, jobId: "old@1.0.0", verdict: "safe", reason: "before the shift", finishedAt: "2020-01-01T00:00:00.000Z" });
-    ledger.record({ ...base, jobId: "lodash@4.17.21", verdict: "safe", reason: "tests pass", branch: "nw/lodash", finishedAt: "2026-12-18T01:00:00.000Z" });
+    ledger.record({ ...base, jobId: "lodash@4.17.21", verdict: "safe", reason: "tests pass", branch: "nw/lodash", fromVersion: "4.17.20", testMs: 95_000, finishedAt: "2026-12-18T01:00:00.000Z" });
     ledger.record({ ...base, jobId: "@scope/pkg@2.0.0", verdict: "skipped", reason: "no change", finishedAt: "2026-12-18T02:00:00.000Z" });
 
     const startedAt = Date.parse("2026-12-18T00:00:00.000Z");
@@ -339,9 +339,11 @@ describe("final report", () => {
     const file = note.replace("report ", "");
     expect(existsSync(file)).toBe(true);
     const text = readFileSync(file, "utf8");
-    expect(text).toContain("lodash");
-    expect(text).toContain("@scope/pkg");
-    expect(text).not.toContain("old");
+    expect(text).toContain("| lodash | 4.17.20 → 4.17.21 | nw/lodash | 1m 35s | tests pass |");
+    expect(text).toContain("**1 upgrade safe to merge · 0 need review · 0 broken · 1 skipped**");
+    expect(text).not.toContain("@scope/pkg"); // skipped jobs are counted, not listed
+    expect(text).not.toContain("old@");
+    expect(text).toContain("- Flaky tests seen: 0");
     expect(path.basename(file)).toBe("morning-2026-12-18.md");
     expect(text).toContain("- Jobs: 1 done, 1 skipped");
     expect(text).toContain("- Shift length: 2h 0m");

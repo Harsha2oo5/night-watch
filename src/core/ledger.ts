@@ -27,6 +27,12 @@ export interface LedgerEntry {
   verdict: LedgerVerdict;
   reason: string;
   branch: string;
+  /** Version the package was upgraded from, when known (the morning report shows it). */
+  fromVersion?: string;
+  /** Whether the upgrade fixes a known vulnerability. */
+  securityFix?: boolean;
+  /** How long the tests took, in milliseconds. */
+  testMs?: number;
   /** ISO timestamp. */
   finishedAt: string;
 }
