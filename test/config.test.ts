@@ -197,6 +197,46 @@ describe("parseConfig validation errors", () => {
   });
 });
 
+describe("sandbox.extraCaCertPath", () => {
+  it("is unset by default", () => {
+    const config = parseConfig({ targetRepo: "t" }, dir);
+    expect(config.sandbox).toEqual({});
+    expect(config.sandbox.extraCaCertPath).toBeUndefined();
+    expect(parseConfig({ targetRepo: "t", sandbox: {} }, dir).sandbox).toEqual({});
+  });
+
+  it("resolves a relative path against the config folder", () => {
+    mkdirSync(path.join(dir, "state"));
+    const pem = path.join(dir, "state", "extra-ca.pem");
+    writeFileSync(pem, "-----BEGIN CERTIFICATE-----\n");
+    const config = parseConfig({ targetRepo: "t", sandbox: { extraCaCertPath: "state/extra-ca.pem" } }, dir);
+    expect(config.sandbox.extraCaCertPath).toBe(pem);
+  });
+
+  it("keeps an absolute path that exists", () => {
+    const pem = path.join(dir, "abs.pem");
+    writeFileSync(pem, "x");
+    const config = parseConfig({ targetRepo: "t", sandbox: { extraCaCertPath: ` ${pem} ` } }, dir);
+    expect(config.sandbox.extraCaCertPath).toBe(pem);
+  });
+
+  it("rejects a file that does not exist", () => {
+    const problems = problemsOf({ targetRepo: "t", sandbox: { extraCaCertPath: "missing.pem" } });
+    expect(problems).toEqual([`sandbox.extraCaCertPath: file not found: ${path.join(dir, "missing.pem")}`]);
+  });
+
+  it("rejects a directory, a non-string and unknown sandbox keys", () => {
+    expect(problemsOf({ targetRepo: "t", sandbox: { extraCaCertPath: "." } })[0]).toContain("file not found");
+    expect(problemsOf({ targetRepo: "t", sandbox: { extraCaCertPath: 5 } })).toEqual([
+      "sandbox.extraCaCertPath: must be a non-empty path string, got 5",
+    ]);
+    expect(problemsOf({ targetRepo: "t", sandbox: { strictSsl: false } })).toEqual([
+      "sandbox.strictSsl: unknown setting (allowed: extraCaCertPath)",
+    ]);
+    expect(problemsOf({ targetRepo: "t", sandbox: "yes" })).toEqual(['sandbox: must be an object, got "yes"']);
+  });
+});
+
 describe("loadConfig", () => {
   it("loads a file and resolves targetRepo against its folder", () => {
     const nested = path.join(dir, "nested");
@@ -247,5 +287,6 @@ describe("loadConfig", () => {
     expect(config.models).toEqual(DEFAULT_MODELS);
     expect(config).toMatchObject(DEFAULT_SETTINGS);
     expect(config.commands).toEqual(DEFAULT_COMMANDS);
+    expect(config.sandbox.extraCaCertPath).toBeUndefined();
   });
 });

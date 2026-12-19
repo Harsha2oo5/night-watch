@@ -1,5 +1,5 @@
 // Night Watch configuration: types, defaults, validation and loading.
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
 /** The agents that call a model. Scout and Tester are plain code and need none. */
@@ -18,6 +18,14 @@ export interface CommandsConfig {
   test: string;
 }
 
+export interface SandboxConfig {
+  /**
+   * Absolute path of a PEM file with an extra trusted root certificate, for networks where
+   * an antivirus or proxy re-signs HTTPS traffic. Unset by default.
+   */
+  extraCaCertPath?: string;
+}
+
 export interface NightWatchConfig {
   /** Absolute path of the target repository. */
   targetRepo: string;
@@ -29,6 +37,7 @@ export interface NightWatchConfig {
   maxModelCallsPerJob: number;
   retryFlakyOnce: boolean;
   models: Record<AgentName, AgentModels>;
+  sandbox: SandboxConfig;
 }
 
 export const DEFAULT_FALLBACK_MODEL = "gemini:gemini-3.6-flash";
@@ -75,6 +84,7 @@ const TOP_LEVEL_KEYS = [
   "targetRepo",
   "commands",
   "models",
+  "sandbox",
   ...Object.keys(DEFAULT_SETTINGS),
 ];
 
@@ -213,6 +223,33 @@ function readModels(raw: unknown, problems: string[]): Record<AgentName, AgentMo
   };
 }
 
+function isFile(file: string): boolean {
+  try {
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function readSandbox(raw: unknown, baseDir: string, problems: string[]): SandboxConfig {
+  const section = readSection(raw, "sandbox", problems);
+  rejectUnknownKeys(section, ["extraCaCertPath"], "sandbox.", problems);
+  const value = section.extraCaCertPath;
+  if (value === undefined) {
+    return {};
+  }
+  if (typeof value !== "string" || value.trim() === "") {
+    problems.push(`sandbox.extraCaCertPath: must be a non-empty path string, got ${describe(value)}`);
+    return {};
+  }
+  const resolved = path.resolve(baseDir, value.trim());
+  if (!isFile(resolved)) {
+    problems.push(`sandbox.extraCaCertPath: file not found: ${resolved}`);
+    return {};
+  }
+  return { extraCaCertPath: resolved };
+}
+
 function readTargetRepo(obj: JsonObject, baseDir: string, problems: string[]): string {
   const value = obj.targetRepo;
   if (typeof value !== "string" || value.trim() === "") {
@@ -228,8 +265,8 @@ function readTargetRepo(obj: JsonObject, baseDir: string, problems: string[]): s
 
 /**
  * Validates parsed JSON and fills in defaults. Collects every problem before throwing,
- * so one run of the validator shows everything to fix. A relative `targetRepo` is
- * resolved against `baseDir`.
+ * so one run of the validator shows everything to fix. A relative `targetRepo` or
+ * `sandbox.extraCaCertPath` is resolved against `baseDir`.
  */
 export function parseConfig(
   raw: unknown,
@@ -257,6 +294,7 @@ export function parseConfig(
     maxModelCallsPerJob: readNumber(raw, "maxModelCallsPerJob", { min: 1, integer: true }, problems),
     retryFlakyOnce: readBoolean(raw, "retryFlakyOnce", problems),
     models: readModels(raw.models, problems),
+    sandbox: readSandbox(raw.sandbox, baseDir, problems),
   };
 
   if (problems.length > 0) {
