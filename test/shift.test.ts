@@ -372,7 +372,8 @@ describe("final report", () => {
   });
 });
 
-describe("createRunner over the real workflow", () => {
+// Runs the whole workflow with real timers: 3-5 s alone, over the 5 s default when the machine is busy. Raised for this describe only.
+describe("createRunner over the real workflow", { timeout: 30_000 }, () => {
   let harness: Harness | undefined;
   afterEach(() => {
     harness?.cleanup();
