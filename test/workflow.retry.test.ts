@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadLedger } from "../src/core/ledger.js";
+import { createTally } from "../src/core/tally.js";
 import { startRun, type RunOptions } from "../src/workflow/run.js";
 import { createHarness, type Harness } from "./helpers/workflowHarness.js";
 
@@ -68,11 +69,15 @@ describe("model calls of the agents in a real run", () => {
   it("retries a 429 on the reviewer and still finishes every job", async () => {
     harness = createHarness();
     const { extra, clock } = rateLimited(harness, "night-watch-reviewer", 1);
-    const result = await startRun(harness.options(extra));
+    const tally = createTally();
+    const result = await startRun(harness.options({ ...extra, tally }));
 
     expect(result.output.status).toBe("succeeded");
     expect(clock.waits).toEqual([23_963]);
     expect(harness.calls.models.reviewer).toBe(2);
+    // Every attempt counts, the rate-limited one too.
+    const answered = Object.values(harness.calls.models).reduce((sum, calls) => sum + calls, 0);
+    expect(tally.modelCalls).toBe(answered + 1);
     expect(loadLedger({ file: harness.ledgerFile }).list()).toHaveLength(2);
     const log = readFileSync(result.logPath, "utf8");
     expect(log).toMatch(/REVIEWER\s+ERROR\s+\S+\s+model call\s+RATE-LIMITED \(429\)/);

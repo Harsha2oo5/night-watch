@@ -178,7 +178,7 @@ function fakeClock() {
 
 const REVIEW_JOB = JSON.stringify({ job: { jobId: "lodash@4.17.21", pkg: "lodash" } });
 
-function retryingRuntime(plan: Record<string, Step[]>) {
+function retryingRuntime(plan: Record<string, Step[]>, onModelCall?: () => void) {
   const clock = fakeClock();
   const logger = recordingLogger();
   const providers = new Map<string, ReturnType<typeof scripted>>();
@@ -187,6 +187,7 @@ function retryingRuntime(plan: Record<string, Step[]>) {
     env: { GROQ_API_KEY: FAKE_KEY, GEMINI_API_KEY: FAKE_KEY },
     logger,
     callOptions: { clock, random: () => 0 },
+    onModelCall,
     createProvider: (modelId) => {
       const provider = scripted(modelId, plan[modelId] ?? ["ok"]);
       providers.set(modelId, provider);
@@ -210,6 +211,15 @@ describe("the providers the agents use", () => {
     expect(logger.events).toHaveLength(1);
     expect(logger.events[0]).toMatchObject({ agent: "reviewer", job: "lodash@4.17.21", outcome: "RATE-LIMITED (429)" });
     expect(provider.stream).toBeUndefined();
+  });
+
+  it("reports every attempt, retries and the fallback included", async () => {
+    let attempts = 0;
+    const { models } = retryingRuntime({ [PRIMARY]: [groq429()], [FALLBACK]: ["from the fallback"] }, () => {
+      attempts += 1;
+    });
+    await models.providers.get(PRIMARY).generate(requestOf("night-watch-reviewer", REVIEW_JOB));
+    expect(attempts).toBe(4);
   });
 
   it("moves to the agent's fallback model when the primary stays rate-limited", async () => {

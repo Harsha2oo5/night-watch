@@ -28,6 +28,7 @@ import type { NightWatchConfig } from "../core/config.js";
 import { loadLedger, type Ledger, type LedgerEntry } from "../core/ledger.js";
 import { createRunLogger, type LogEvent, type RunLogger } from "../core/log.js";
 import { memoryLines, recordToolOutcome, withMemories, type TeamMemory } from "../core/memory.js";
+import type { ShiftTally } from "../core/tally.js";
 import { createModelRuntime, type Env, type ModelRuntime, type ModelRuntimeOptions } from "../core/runtime.js";
 import { fetchChangelogTool } from "../tools/changelog.js";
 import { createReportTool, writeReportTool } from "../tools/report.js";
@@ -459,6 +460,8 @@ export interface RunOptions {
   createProvider?: (modelId: string, options: { apiKey: string }) => ModelProvider;
   /** Retry settings of the model calls, replaceable in tests (a fake clock). */
   modelCall?: ModelRuntimeOptions["callOptions"];
+  /** What the shift counts across its runs (model calls). Off when absent. */
+  tally?: ShiftTally;
   /** Replaceable in tests; defaults to `git rev-parse HEAD` in the target. */
   readBaseSha?: (repo: string) => Promise<string>;
   signal?: AbortSignal;
@@ -686,6 +689,7 @@ function openSession(options: RunOptions, plan: SessionPlan): Session {
     logger,
     createProvider: options.createProvider,
     callOptions: options.modelCall,
+    onModelCall: () => options.tally?.recordModelCall(),
   });
   registerTools(models.runtime.tools, toolsFor(options, logger));
   const runner = new AgentWorkflowRunner({

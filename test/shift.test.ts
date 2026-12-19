@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadLedger } from "../src/core/ledger.js";
 import type { LogEvent } from "../src/core/log.js";
 import { installShutdown } from "../src/core/shutdown.js";
+import { createTally } from "../src/core/tally.js";
 import {
   HEARTBEAT_MS,
   createFinalReport,
@@ -369,6 +370,16 @@ describe("final report", () => {
     const text = readFileSync(write().replace("report ", ""), "utf8");
     expect(text).toContain("- Resumes: 1");
     expect(text).toContain("- Unfinished jobs carried to the next night: 1");
+  });
+
+  it("puts the model calls the shift counted into the run stats", () => {
+    dir = mkdtempSync(path.join(tmpdir(), "shift-report-"));
+    const tally = createTally();
+    for (let call = 0; call < 7; call += 1) {
+      tally.recordModelCall();
+    }
+    const write = createFinalReport({ runId: "s", startedAt: Date.now(), ledgerFile: path.join(dir, "l.json"), reportsDir: path.join(dir, "r"), tally });
+    expect(readFileSync(write().replace("report ", ""), "utf8")).toContain("- Model calls: 7");
   });
 });
 

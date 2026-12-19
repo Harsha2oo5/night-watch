@@ -10,6 +10,7 @@ import { loadLedger, type LedgerEntry } from "./core/ledger.js";
 import { createRunLogger, type RunLogger } from "./core/log.js";
 import { openTeamMemory, type TeamMemory } from "./core/memory.js";
 import { installShutdown } from "./core/shutdown.js";
+import { createTally, type ShiftTally } from "./core/tally.js";
 import { writeMorningReport, type ReportJob } from "./tools/report.js";
 import { setSandboxExtraCaCertPath } from "./tools/sandbox.js";
 import {
@@ -235,6 +236,8 @@ export interface FinalReportOptions {
   memory?: Pick<TeamMemory, "notes">;
   /** What the supervisor counted during the shift: resumes and the run left for the next night. */
   stats?: () => ShiftStats;
+  /** What the runs of the shift counted: its model calls go into the run stats. */
+  tally?: Pick<ShiftTally, "modelCalls">;
 }
 
 export interface ShiftStats {
@@ -303,6 +306,7 @@ export function createFinalReport(options: FinalReportOptions): () => string {
           skipped,
           durationMs: now() - options.startedAt,
           ...(counted.resumes === undefined ? {} : { resumes: counted.resumes }),
+          ...(options.tally === undefined ? {} : { modelCalls: options.tally.modelCalls }),
         },
       },
       {
@@ -325,14 +329,15 @@ async function main(): Promise<void> {
   const logger = createRunLogger({ runId });
   const shutdown = installShutdown({ logger });
   const memory = openTeamMemory();
-  const tracked = trackRunner(createRunner({ config, drain: shutdown.drain, memory }));
+  const tally = createTally();
+  const tracked = trackRunner(createRunner({ config, drain: shutdown.drain, memory, tally }));
   console.log(`night-watch shift: logging to ${logger.logPath} (Ctrl+C stops safely)`);
   const result = await runShift({
     config,
     logger,
     drain: shutdown.drain,
     runner: tracked.runner,
-    writeFinalReport: createFinalReport({ runId, startedAt: Date.now(), memory, stats: tracked.stats }),
+    writeFinalReport: createFinalReport({ runId, startedAt: Date.now(), memory, stats: tracked.stats, tally }),
   });
   if (result.reason === "stopped") {
     shutdown.finish();

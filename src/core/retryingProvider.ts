@@ -5,7 +5,7 @@
 import type { ModelProvider, ModelRequest, ModelResponse } from "@future-agi/omega-core";
 import { AGENT_NAMES, type AgentName } from "./config.js";
 import type { LogEvent } from "./log.js";
-import { callModel, type ModelCallOptions } from "./modelCall.js";
+import { callModel, type CallableModel, type ModelCallOptions, type ModelChoice } from "./modelCall.js";
 import type { AgentProviders, JobCallCounter } from "./runtime.js";
 
 /** What a caller may tune about the retries (tests use it for a fake clock). */
@@ -18,6 +18,8 @@ export interface RetryingDeps {
   unfinished: Map<string, string>;
   logger?: { log(event: LogEvent): void };
   callOptions?: CallSettings;
+  /** Called before every attempt on a model, retries included. */
+  onAttempt?: () => void;
 }
 
 const MAX_UNFINISHED_REASON = 200;
@@ -50,15 +52,27 @@ function unfinishedResponse(agent: AgentName | undefined, reason: string): Model
   return { content: JSON.stringify(answer) };
 }
 
-/** The agent's own primary and fallback when the wrapped model is its primary; else the wrapped model alone. */
-function choiceFor(inner: ModelProvider, agent: AgentName | undefined, deps: RetryingDeps) {
-  if (agent !== undefined) {
-    const providers = deps.providersFor(agent);
-    if (providers.primary?.id === inner.id) {
-      return providers;
-    }
+type Model = CallableModel<ModelRequest, ModelResponse>;
+
+/** The model as `callModel` calls it: every attempt is reported to `onAttempt` first. */
+function counted(model: Model | undefined, onAttempt: (() => void) | undefined): Model | undefined {
+  if (model === undefined || onAttempt === undefined) {
+    return model;
   }
-  return { primary: inner };
+  return {
+    id: model.id,
+    generate: (request) => {
+      onAttempt();
+      return model.generate(request);
+    },
+  };
+}
+
+/** The agent's own primary and fallback when the wrapped model is its primary; else the wrapped model alone. */
+function choiceFor(inner: ModelProvider, agent: AgentName | undefined, deps: RetryingDeps): ModelChoice<ModelRequest, ModelResponse> {
+  const providers = agent === undefined ? undefined : deps.providersFor(agent);
+  const own = providers?.primary?.id === inner.id ? providers : { primary: inner, fallback: undefined };
+  return { primary: counted(own.primary, deps.onAttempt), fallback: counted(own.fallback, deps.onAttempt) };
 }
 
 function forwardMember(target: ModelProvider, value: unknown): unknown {

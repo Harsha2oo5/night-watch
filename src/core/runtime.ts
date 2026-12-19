@@ -72,6 +72,8 @@ export interface ModelRuntimeOptions {
   createProvider?: (modelId: string, options: { apiKey: string }) => ModelProvider;
   /** Retry settings of the model calls, replaceable in tests (a fake clock). */
   callOptions?: CallSettings;
+  /** Called for every model call attempt, retries included. */
+  onModelCall?: () => void;
 }
 
 /** `groq:openai/gpt-oss-120b` → `groq`. */
@@ -162,6 +164,7 @@ export function createModelRuntime(options: ModelRuntimeOptions): ModelRuntime {
         unfinished,
         logger: options.logger,
         callOptions: options.callOptions,
+        onAttempt: options.onModelCall,
       }),
   };
   for (const modelId of configuredModelIds(config.models)) {
