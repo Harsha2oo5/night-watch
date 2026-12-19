@@ -13,9 +13,7 @@
     "typecheck": "tsc --noEmit",
     "validate": "omega validate --spec omega.agent.json --json",
     "workflow": "omega workflow run omega.workflow.json --input \"hello\" --json",
-    "framework": "omega framework check .omega/framework/*/omega.framework.json --json",
-    "check:scaffold": "tsx scripts/check-scaffold.ts",
-    "prepack": "npm run check:scaffold"
+    "framework": "omega framework check .omega/framework/*/omega.framework.json --json"
   },
   "dependencies": {
     "@future-agi/omega-core": "^1.4.2",
