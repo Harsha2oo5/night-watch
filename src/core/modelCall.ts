@@ -122,7 +122,19 @@ function parseGoogleDelay(message: string): number | undefined {
   return match[2]?.toLowerCase() === "ms" ? amount : amount * 1000;
 }
 
-/** How long the vendor asked us to wait, in ms: `retryAfterMs`, a retry-after header, or Google's retryDelay. */
+// Groq writes "Please try again in 23.9625s", "in 250ms" or "in 7m12.96s" in the error message.
+const GROQ_DELAY = /try again in\s+(?:(\d+)m)?(\d+(?:\.\d+)?)(ms|s)\b/i;
+
+function parseGroqDelay(message: string): number | undefined {
+  const match = GROQ_DELAY.exec(message);
+  if (match?.[2] === undefined) {
+    return undefined;
+  }
+  const amount = Number(match[2]) * (match[3]?.toLowerCase() === "ms" ? 1 : 1000);
+  return Math.ceil(amount + Number(match[1] ?? 0) * 60_000);
+}
+
+/** How long the vendor asked us to wait, in ms: `retryAfterMs`, a retry-after header, Google's retryDelay or Groq's "try again in". */
 export function retryDelayOf(error: unknown, now: number): number | undefined {
   if (isRecord(error) && typeof error.retryAfterMs === "number" && error.retryAfterMs >= 0) {
     return error.retryAfterMs;
@@ -130,7 +142,8 @@ export function retryDelayOf(error: unknown, now: number): number | undefined {
   const headers = isRecord(error) ? (error.headers ?? (isRecord(error.response) ? error.response.headers : undefined)) : undefined;
   const header = headerValue(headers, "retry-after");
   const fromHeader = header === undefined ? undefined : parseRetryAfterHeader(header, now);
-  return fromHeader ?? parseGoogleDelay(messageOf(error));
+  const message = messageOf(error);
+  return fromHeader ?? parseGoogleDelay(message) ?? parseGroqDelay(message);
 }
 
 const RETRY_LABELS: Readonly<Record<number, string>> = {

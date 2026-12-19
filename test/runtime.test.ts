@@ -206,7 +206,7 @@ describe("the providers the agents use", () => {
     const response = await provider.generate(requestOf("night-watch-reviewer", REVIEW_JOB));
     expect(response.content).toBe("answer");
     expect(providers.get(PRIMARY)?.calls).toBe(2);
-    expect(clock.waits).toHaveLength(1);
+    expect(clock.waits).toEqual([23_963]);
     expect(logger.events).toHaveLength(1);
     expect(logger.events[0]).toMatchObject({ agent: "reviewer", job: "lodash@4.17.21", outcome: "RATE-LIMITED (429)" });
     expect(provider.stream).toBeUndefined();

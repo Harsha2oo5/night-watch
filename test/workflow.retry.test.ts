@@ -71,7 +71,7 @@ describe("model calls of the agents in a real run", () => {
     const result = await startRun(harness.options(extra));
 
     expect(result.output.status).toBe("succeeded");
-    expect(clock.waits).toHaveLength(1);
+    expect(clock.waits).toEqual([23_963]);
     expect(harness.calls.models.reviewer).toBe(2);
     expect(loadLedger({ file: harness.ledgerFile }).list()).toHaveLength(2);
     const log = readFileSync(result.logPath, "utf8");

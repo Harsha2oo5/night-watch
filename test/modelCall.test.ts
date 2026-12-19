@@ -87,6 +87,14 @@ describe("callModel", () => {
     expect(clock.waits).toEqual([34_000, 12_000]);
   });
 
+  it("waits the 23.9625 s Groq asked for before the retry", async () => {
+    const { options, clock } = setup();
+    const groq = new HttpError(429, 'Rate limit reached ... Please try again in 23.9625s. Need more tokens?');
+    const primary = fakeModel("groq:a", [groq, "ok"]);
+    await callModel("req", { primary }, options);
+    expect(clock.waits).toEqual([23_963]);
+  });
+
   it("logs MODEL BUSY for a 503 and doubles the wait each time", async () => {
     const { options, clock, events } = setup();
     const primary = fakeModel("groq:a", [new HttpError(503), new HttpError(503), "ok"]);
@@ -227,6 +235,15 @@ describe("retryDelayOf", () => {
     expect(retryDelayOf(new Error('{"retryDelay":"2.5s"}'), now)).toBe(2500);
     expect(retryDelayOf(new Error("Please retry in 250ms"), now)).toBe(250);
     expect(retryDelayOf(new Error("nothing here"), now)).toBeUndefined();
+  });
+
+  it("reads Groq's \"Please try again in\" hint in seconds, milliseconds or minutes and seconds", () => {
+    const groq =
+      '429 {"error":{"message":"Rate limit reached for model `openai/gpt-oss-120b` on tokens per minute (TPM): Limit 8000, Used 7000, Requested 2000. Please try again in 23.9625s. Need more tokens?"}}';
+    expect(retryDelayOf(new Error(groq), now)).toBe(23_963);
+    expect(retryDelayOf(new Error("Please try again in 250ms."), now)).toBe(250);
+    expect(retryDelayOf(new Error("Please try again in 7m12.5s."), now)).toBe(432_500);
+    expect(retryDelayOf(new Error("Please try again later"), now)).toBeUndefined();
   });
 
   it("ignores a header that is not a string", () => {
