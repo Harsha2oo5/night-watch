@@ -16,6 +16,18 @@ export const CONTAINER_NAME_PREFIX = "night-watch-";
  */
 export const SANDBOX_ENV: Readonly<Record<string, string>> = { CI: "true" };
 
+/** Where the extra CA certificate is mounted (read-only) inside the container. */
+export const CONTAINER_EXTRA_CA_PATH = "/certs/extra-ca.pem";
+
+/**
+ * Added to the allowlist only when an extra CA certificate is configured. They make node
+ * and npm trust that certificate in addition to the built-in ones; verification stays on.
+ */
+export const EXTRA_CA_ENV: Readonly<Record<string, string>> = {
+  NODE_EXTRA_CA_CERTS: CONTAINER_EXTRA_CA_PATH,
+  NPM_CONFIG_CAFILE: CONTAINER_EXTRA_CA_PATH,
+};
+
 export const DEFAULT_LIMITS = {
   memory: "2g",
   cpus: "2",
@@ -33,6 +45,18 @@ export interface DockerArgsInput {
   memory?: string;
   cpus?: string;
   pidsLimit?: number;
+  /** Absolute host path of a PEM file to trust in addition to the image's certificates. */
+  extraCaCertPath?: string | undefined;
+}
+
+let configuredExtraCaCertPath: string | undefined;
+
+/**
+ * Sets the extra CA certificate every later sandbox run trusts (from `sandbox.extraCaCertPath`
+ * in the config); `undefined` clears it.
+ */
+export function setSandboxExtraCaCertPath(certPath: string | undefined): void {
+  configuredExtraCaCertPath = certPath;
 }
 
 /**
@@ -61,7 +85,10 @@ export function buildDockerArgs(input: DockerArgsInput): string[] {
     cpus: input.cpus ?? DEFAULT_LIMITS.cpus,
     pidsLimit: input.pidsLimit ?? DEFAULT_LIMITS.pidsLimit,
   };
-  const envArgs = Object.entries(SANDBOX_ENV).flatMap(([key, value]) => ["-e", `${key}=${value}`]);
+  const extraCa = input.extraCaCertPath;
+  const env = extraCa ? { ...SANDBOX_ENV, ...EXTRA_CA_ENV } : SANDBOX_ENV;
+  const envArgs = Object.entries(env).flatMap(([key, value]) => ["-e", `${key}=${value}`]);
+  const extraCaMount = extraCa ? ["-v", `${toDockerHostPath(extraCa)}:${CONTAINER_EXTRA_CA_PATH}:ro`] : [];
 
   // Network: the default bridge. `npm ci` needs the npm registry, and Docker cannot
   // allowlist a single host without a proxy, so the container gets general outbound
@@ -81,6 +108,7 @@ export function buildDockerArgs(input: DockerArgsInput): string[] {
     "no-new-privileges",
     "-v",
     `${toDockerHostPath(input.worktreePath)}:${CONTAINER_WORKDIR}`,
+    ...extraCaMount,
     "-w",
     CONTAINER_WORKDIR,
     ...envArgs,
@@ -111,6 +139,8 @@ export interface RunOptions {
   image?: string;
   /** Overrides the generated container name (tests only). */
   containerName?: string;
+  /** Overrides the configured extra CA certificate (tests only). */
+  extraCaCertPath?: string;
 }
 
 function defaultSpawn(command: string, args: string[]): ChildProcess {
@@ -174,7 +204,13 @@ export async function runInSandbox(
 ): Promise<SandboxResult> {
   const spawnFn = options.spawn ?? defaultSpawn;
   const name = options.containerName ?? `${CONTAINER_NAME_PREFIX}${randomUUID().replaceAll("-", "").slice(0, 12)}`;
-  const args = buildDockerArgs({ name, worktreePath, command, image: options.image });
+  const args = buildDockerArgs({
+    name,
+    worktreePath,
+    command,
+    image: options.image,
+    extraCaCertPath: options.extraCaCertPath ?? configuredExtraCaCertPath,
+  });
   const stdout = new TailBuffer();
   const stderr = new TailBuffer();
   const started = Date.now();

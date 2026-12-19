@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  CONTAINER_EXTRA_CA_PATH,
   CONTAINER_WORKDIR,
   DEFAULT_LIMITS,
+  EXTRA_CA_ENV,
   SANDBOX_ENV,
   SANDBOX_IMAGE,
   buildDockerArgs,
@@ -78,6 +80,49 @@ describe("buildDockerArgs", () => {
 
   it("uses a custom image when given", () => {
     expect(buildDockerArgs({ ...base, image: "node:20" }).slice(-4)[0]).toBe("node:20");
+  });
+
+  it("adds no certificate mount or TLS variables when no extra CA is set", () => {
+    const args = buildDockerArgs(base);
+    expect(args.filter((arg) => arg === "-v")).toHaveLength(1);
+    expect(args.join(" ")).not.toContain("extra-ca");
+    expect(args.join(" ")).not.toContain("NODE_EXTRA_CA_CERTS");
+    expect(args.join(" ")).not.toContain("NPM_CONFIG_CAFILE");
+  });
+
+  describe("with an extra CA certificate", () => {
+    const withCa = { ...base, extraCaCertPath: "C:\\work\\state\\extra-ca.pem" };
+
+    it("mounts the file read-only at /certs/extra-ca.pem", () => {
+      const args = buildDockerArgs(withCa);
+      const mounts = args.flatMap((arg, i) => (args[i - 1] === "-v" ? [arg] : []));
+      expect(mounts).toEqual([
+        `C:\\work\\lodash:${CONTAINER_WORKDIR}`,
+        `C:\\work\\state\\extra-ca.pem:${CONTAINER_EXTRA_CA_PATH}:ro`,
+      ]);
+      expect(CONTAINER_EXTRA_CA_PATH).toBe("/certs/extra-ca.pem");
+    });
+
+    it("adds NODE_EXTRA_CA_CERTS and NPM_CONFIG_CAFILE to the env allowlist, and nothing else", () => {
+      const args = buildDockerArgs(withCa);
+      const envValues = args.flatMap((arg, i) => (args[i - 1] === "-e" ? [arg] : []));
+      expect(envValues).toEqual([
+        "CI=true",
+        "NODE_EXTRA_CA_CERTS=/certs/extra-ca.pem",
+        "NPM_CONFIG_CAFILE=/certs/extra-ca.pem",
+      ]);
+      expect(Object.keys(EXTRA_CA_ENV)).toEqual(["NODE_EXTRA_CA_CERTS", "NPM_CONFIG_CAFILE"]);
+    });
+
+    it("never turns TLS verification off", () => {
+      const joined = buildDockerArgs(withCa).join(" ");
+      expect(joined).not.toContain("NODE_TLS_REJECT_UNAUTHORIZED");
+      expect(joined).not.toMatch(/strict-ssl/i);
+    });
+
+    it("still ends with image, sh, -c and the command", () => {
+      expect(buildDockerArgs(withCa).slice(-4)).toEqual([SANDBOX_IMAGE, "sh", "-c", "npm test"]);
+    });
   });
 });
 

@@ -11,6 +11,7 @@ import { createRunLogger, type RunLogger } from "./core/log.js";
 import { openTeamMemory, type TeamMemory } from "./core/memory.js";
 import { installShutdown } from "./core/shutdown.js";
 import { writeMorningReport, type ReportJob } from "./tools/report.js";
+import { setSandboxExtraCaCertPath } from "./tools/sandbox.js";
 import {
   DEFAULT_STORE_FILE,
   findUnfinishedRun,
@@ -319,6 +320,7 @@ function shiftRunId(now: Date = new Date()): string {
 
 async function main(): Promise<void> {
   const config = loadConfig();
+  setSandboxExtraCaCertPath(config.sandbox.extraCaCertPath);
   const runId = shiftRunId();
   const logger = createRunLogger({ runId });
   const shutdown = installShutdown({ logger });
