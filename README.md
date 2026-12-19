@@ -26,8 +26,7 @@ flowchart TD
         UP --> TEST --> REV
     end
 
-    MAP --> BATCH["Batch check · tool node (stretch goal)<br/>all 'safe' upgrades together<br/>on one branch → test"]
-    BATCH --> REP
+    MAP --> REP
     REP["Reporter · agent<br/>writes reports/morning-&lt;date&gt;.md"]
     REP --> OUT([output:<br/>report path + summary counts])
 ```
