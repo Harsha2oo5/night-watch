@@ -28,7 +28,7 @@ import type { NightWatchConfig } from "../core/config.js";
 import { loadLedger, type Ledger, type LedgerEntry } from "../core/ledger.js";
 import { createRunLogger, type LogEvent, type RunLogger } from "../core/log.js";
 import { memoryLines, recordToolOutcome, withMemories, type TeamMemory } from "../core/memory.js";
-import { createModelRuntime, type Env } from "../core/runtime.js";
+import { createModelRuntime, type Env, type ModelRuntime, type ModelRuntimeOptions } from "../core/runtime.js";
 import { fetchChangelogTool } from "../tools/changelog.js";
 import { createReportTool, writeReportTool } from "../tools/report.js";
 import { readBaseSha, scanDependenciesTool, SEVERITIES, type ScanJob, type SecurityInfo } from "../tools/scan.js";
@@ -199,10 +199,16 @@ function reasonFor(final: FinalVerdict, pre: PreVerdict, modelReason: unknown): 
   return fired.length > 0 ? fired.join("; ") : (final.note ?? "no reason given");
 }
 
-/** Runs the rules on the job facts and holds the reviewer's `modelContent` to them (`enforceVerdict`). */
-export function decideJob(facts: JobFacts | undefined, modelContent: unknown): JobDecision {
+/**
+ * Runs the rules on the job facts and holds the reviewer's `modelContent` to them (`enforceVerdict`).
+ * `modelUnfinished` is why a model call of the job was left unfinished, when one was: the job is then not finished.
+ */
+export function decideJob(facts: JobFacts | undefined, modelContent: unknown, modelUnfinished?: string): JobDecision {
   if (facts === undefined) {
     return unfinished("the job facts could not be read, so the verdict rules could not run");
+  }
+  if (modelUnfinished !== undefined) {
+    return unfinished(`a model call was left unfinished: ${modelUnfinished}`);
   }
   if (facts.tests.result === "error") {
     return unfinished(`the tests gave no result: ${firstLine(facts.tests.outputTail)}`);
@@ -276,6 +282,8 @@ export interface ReviewerHookDeps {
   /** The commit the scan judged; read lazily, only for a finished job. */
   baseSha: () => Promise<string>;
   logger: Pick<RunLogger, "log">;
+  /** Why a model call of the job was left unfinished (rate-limited or busy), when it was. */
+  unfinishedReason?: (jobId: string) => string | undefined;
 }
 
 /** The `afterNode` hook of the reviewer step: enforces the verdict floor, records the job, replaces the step output. */
@@ -286,7 +294,8 @@ export function createReviewerHook(deps: ReviewerHookDeps): AfterNode {
     }
     const facts = readReviewInput(ctx.nodeInput);
     const modelContent = contentOf(outcome.output);
-    const decision = decideJob(facts, modelContent);
+    const modelUnfinished = facts === undefined ? undefined : deps.unfinishedReason?.(facts.job.jobId);
+    const decision = decideJob(facts, modelContent, modelUnfinished);
     if (facts !== undefined && decision.finished) {
       recordFinishedJob(deps.ledger, await deps.baseSha(), facts, decision);
     }
@@ -448,6 +457,8 @@ export interface RunOptions {
   env?: Env;
   /** Replaceable in tests. */
   createProvider?: (modelId: string, options: { apiKey: string }) => ModelProvider;
+  /** Retry settings of the model calls, replaceable in tests (a fake clock). */
+  modelCall?: ModelRuntimeOptions["callOptions"];
   /** Replaceable in tests; defaults to `git rev-parse HEAD` in the target. */
   readBaseSha?: (repo: string) => Promise<string>;
   signal?: AbortSignal;
@@ -627,7 +638,12 @@ function chainAfterNode(...hooks: (AfterNode | undefined)[]): AfterNode {
   };
 }
 
-function createStepHooks(options: RunOptions, ledger: Ledger, logger: RunLogger): WorkflowStepHooks {
+function createStepHooks(
+  options: RunOptions,
+  ledger: Ledger,
+  logger: RunLogger,
+  models: Pick<ModelRuntime, "unfinishedReason">,
+): WorkflowStepHooks {
   const baseSha = createBaseShaSource(options.config.targetRepo, options.readBaseSha ?? readBaseSha);
   return {
     // The scout runs against the configured target, not whatever night-watch.config.json says.
@@ -641,7 +657,7 @@ function createStepHooks(options: RunOptions, ledger: Ledger, logger: RunLogger)
       }
     },
     afterNode: chainAfterNode(
-      createReviewerHook({ ledger, baseSha: () => baseSha.get(), logger }),
+      createReviewerHook({ ledger, baseSha: () => baseSha.get(), logger, unfinishedReason: models.unfinishedReason }),
       options.memory === undefined ? undefined : createMemoryHook({ memory: options.memory, logger }),
     ),
   };
@@ -669,6 +685,7 @@ function openSession(options: RunOptions, plan: SessionPlan): Session {
     env: options.env,
     logger,
     createProvider: options.createProvider,
+    callOptions: options.modelCall,
   });
   registerTools(models.runtime.tools, toolsFor(options, logger));
   const runner = new AgentWorkflowRunner({
@@ -688,7 +705,7 @@ function openSession(options: RunOptions, plan: SessionPlan): Session {
       startedAt: new Date().toISOString(),
       recordId: plan.recordId,
     }),
-    stepHooks: createStepHooks(options, ledger, logger),
+    stepHooks: createStepHooks(options, ledger, logger, models),
   });
   return { runner, store: plan.store, logger };
 }

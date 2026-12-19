@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { OmegaRuntime, type ModelProvider } from "@future-agi/omega-core";
+import { OmegaRuntime, type ModelProvider, type ModelRequest, type ModelResponse } from "@future-agi/omega-core";
 import { parseConfig } from "../src/core/config.js";
 import type { LogEvent } from "../src/core/log.js";
 import {
@@ -129,6 +129,134 @@ describe("createModelRuntime", () => {
     first.tryConsume();
     expect(first.tryConsume()).toBe(false);
     expect(models.budgetFor("express@5.1.0").tryConsume()).toBe(true);
+  });
+});
+
+// The exact 429 Groq sent in the first dry run, organization id and all.
+const GROQ_429 =
+  '429 {"error":{"message":"Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01abcdefghijklmnop` service tier `on_demand` ' +
+  "on tokens per minute (TPM): Limit 8000, Used 7000, Requested 2000. Please try again in 23.9625s. Need more tokens?\",\"type\":\"tokens\"}}";
+
+function groq429(): Error {
+  return Object.assign(new Error(GROQ_429), { status: 429 });
+}
+
+type Step = string | Error;
+
+/** A provider that plays back `steps` (the last one repeats): a string answers, an Error is thrown. */
+function scripted(id: string, steps: Step[]): ModelProvider & { calls: number } {
+  const provider = {
+    id,
+    supports: ["text"],
+    calls: 0,
+    generate(): Promise<ModelResponse> {
+      const step = steps[Math.min(provider.calls, steps.length - 1)];
+      provider.calls += 1;
+      return step instanceof Error ? Promise.reject(step) : Promise.resolve({ content: step ?? "" });
+    },
+  };
+  return provider as unknown as ModelProvider & { calls: number };
+}
+
+function requestOf(agentId: string, text: string): ModelRequest {
+  return { agent: { id: agentId }, messages: [{ role: "user", content: text }], tools: [], modalities: ["text"] } as unknown as ModelRequest;
+}
+
+function fakeClock() {
+  const clock = {
+    time: 1_000_000,
+    waits: [] as number[],
+    now: () => clock.time,
+    sleep(ms: number): Promise<void> {
+      clock.waits.push(ms);
+      clock.time += ms;
+      return Promise.resolve();
+    },
+  };
+  return clock;
+}
+
+const REVIEW_JOB = JSON.stringify({ job: { jobId: "lodash@4.17.21", pkg: "lodash" } });
+
+function retryingRuntime(plan: Record<string, Step[]>) {
+  const clock = fakeClock();
+  const logger = recordingLogger();
+  const providers = new Map<string, ReturnType<typeof scripted>>();
+  const models = createModelRuntime({
+    config,
+    env: { GROQ_API_KEY: FAKE_KEY, GEMINI_API_KEY: FAKE_KEY },
+    logger,
+    callOptions: { clock, random: () => 0 },
+    createProvider: (modelId) => {
+      const provider = scripted(modelId, plan[modelId] ?? ["ok"]);
+      providers.set(modelId, provider);
+      return provider;
+    },
+  });
+  return { models, clock, logger, providers };
+}
+
+const PRIMARY = "groq:openai/gpt-oss-120b";
+const FALLBACK = "gemini:gemini-3.6-flash";
+
+describe("the providers the agents use", () => {
+  it("retries a 429 inside generate and answers", async () => {
+    const { models, clock, logger, providers } = retryingRuntime({ [PRIMARY]: [groq429(), "answer"] });
+    const provider = models.providers.get(PRIMARY);
+    const response = await provider.generate(requestOf("night-watch-reviewer", REVIEW_JOB));
+    expect(response.content).toBe("answer");
+    expect(providers.get(PRIMARY)?.calls).toBe(2);
+    expect(clock.waits).toHaveLength(1);
+    expect(logger.events).toHaveLength(1);
+    expect(logger.events[0]).toMatchObject({ agent: "reviewer", job: "lodash@4.17.21", outcome: "RATE-LIMITED (429)" });
+    expect(provider.stream).toBeUndefined();
+  });
+
+  it("moves to the agent's fallback model when the primary stays rate-limited", async () => {
+    const { models, providers } = retryingRuntime({ [PRIMARY]: [groq429()], [FALLBACK]: ["from the fallback"] });
+    const response = await models.providers.get(PRIMARY).generate(requestOf("night-watch-reviewer", REVIEW_JOB));
+    expect(response.content).toBe("from the fallback");
+    expect(providers.get(PRIMARY)?.calls).toBe(3);
+    expect(providers.get(FALLBACK)?.calls).toBe(1);
+  });
+
+  it("leaves the job unfinished, without throwing, when both models stay rate-limited", async () => {
+    const { models, logger, providers } = retryingRuntime({ [PRIMARY]: [groq429()], [FALLBACK]: [groq429()] });
+    const provider = models.providers.get(PRIMARY);
+    const response = await provider.generate(requestOf("night-watch-reviewer", REVIEW_JOB));
+    expect(JSON.parse(String(response.content))).toMatchObject({ verdict: "review", risk: "high" });
+    expect(models.unfinishedReason("lodash@4.17.21")).toContain("rate-limited");
+    expect(logger.events.at(-1)).toMatchObject({ outcome: "UNFINISHED", job: "lodash@4.17.21" });
+    expect(providers.get(PRIMARY)?.calls).toBe(3);
+    expect(providers.get(FALLBACK)?.calls).toBe(3);
+
+    // The job's later steps do not call the models again.
+    await provider.generate(requestOf("night-watch-reviewer", REVIEW_JOB));
+    expect(providers.get(PRIMARY)?.calls).toBe(3);
+    expect(models.unfinishedReason("express@5.1.0")).toBeUndefined();
+  });
+
+  it("answers the reporter with an empty report path, and marks no job, when it stays rate-limited", async () => {
+    const { models } = retryingRuntime({ [PRIMARY]: [groq429()], [FALLBACK]: [groq429()] });
+    const response = await models.providers.get(PRIMARY).generate(requestOf("night-watch-reporter", REVIEW_JOB));
+    expect(JSON.parse(String(response.content))).toMatchObject({ reportPath: "" });
+    expect(models.unfinishedReason("lodash@4.17.21")).toBeUndefined();
+  });
+
+  it("throws the redacted reason of an error that is not a 429 or 503", async () => {
+    const { models } = retryingRuntime({ [PRIMARY]: [Object.assign(new Error("bad request, api_key=sk-abcdefghijklmnop1234"), { status: 400 })] });
+    const call = models.providers.get(PRIMARY).generate(requestOf("night-watch-reviewer", REVIEW_JOB));
+    await expect(call).rejects.toThrow("bad request, api_key=[REDACTED]");
+  });
+
+  it("counts each wrapped call against the job's budget", async () => {
+    const { models } = retryingRuntime({});
+    const provider = models.providers.get(PRIMARY);
+    for (let call = 0; call < 6; call += 1) {
+      await provider.generate(requestOf("night-watch-reviewer", REVIEW_JOB));
+    }
+    expect(models.budgetFor("lodash@4.17.21").used).toBe(6);
+    await expect(provider.generate(requestOf("night-watch-reviewer", REVIEW_JOB))).rejects.toThrow("model call limit reached");
   });
 });
 

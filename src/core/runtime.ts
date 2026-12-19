@@ -10,6 +10,7 @@ import {
 import { AGENT_NAMES, type AgentName, type NightWatchConfig } from "./config.js";
 import type { RunLogger } from "./log.js";
 import { redact } from "./redact.js";
+import { withRetries, type CallSettings } from "./retryingProvider.js";
 
 /** The env var that holds each supported vendor's API key. Only names live here, never values. */
 export const PROVIDER_KEY_VARS: Readonly<Record<string, string>> = {
@@ -58,6 +59,8 @@ export interface ModelRuntime {
   providersFor(agent: AgentName): AgentProviders;
   /** The call counter of one job, created on first use with `maxModelCallsPerJob` as its limit. */
   budgetFor(jobId: string): JobCallCounter;
+  /** Why the model calls of a job were left unfinished (rate-limited or busy), when they were. */
+  unfinishedReason(jobId: string): string | undefined;
 }
 
 export interface ModelRuntimeOptions {
@@ -67,6 +70,8 @@ export interface ModelRuntimeOptions {
   logger?: Pick<RunLogger, "log">;
   /** Replaceable in tests. Defaults to Omega's `createProviderFromModel`. */
   createProvider?: (modelId: string, options: { apiKey: string }) => ModelProvider;
+  /** Retry settings of the model calls, replaceable in tests (a fake clock). */
+  callOptions?: CallSettings;
 }
 
 /** `groq:openai/gpt-oss-120b` → `groq`. */
@@ -95,9 +100,13 @@ function errorText(error: unknown): string {
 }
 
 interface Registration {
+  /** What the agents use: each provider behind the retrying wrapper. */
   providers: ProviderRegistry;
+  /** The providers as built, by id: the wrapper calls these. */
+  raw: Map<string, ModelProvider>;
   unavailable: Map<string, string>;
   warnedVendors: Set<string>;
+  wrap: (provider: ModelProvider) => ModelProvider;
 }
 
 function noteMissingKey(vendor: string, keyVar: string, state: Registration, options: ModelRuntimeOptions): void {
@@ -127,7 +136,9 @@ function register(modelId: string, state: Registration, options: ModelRuntimeOpt
     return;
   }
   try {
-    state.providers.register((options.createProvider ?? defaultCreateProvider)(modelId, { apiKey }));
+    const provider = (options.createProvider ?? defaultCreateProvider)(modelId, { apiKey });
+    state.providers.register(state.wrap(provider));
+    state.raw.set(provider.id, provider);
   } catch (error) {
     state.unavailable.set(modelId, errorText(error));
   }
@@ -136,20 +147,30 @@ function register(modelId: string, state: Registration, options: ModelRuntimeOpt
 /** Builds the Omega runtime with a provider for each configured model whose key is present. Never throws for a missing key. */
 export function createModelRuntime(options: ModelRuntimeOptions): ModelRuntime {
   const { config } = options;
+  const budgets = new Map<string, JobCallCounter>();
+  const unfinished = new Map<string, string>();
   const state: Registration = {
     providers: new ProviderRegistry(),
+    raw: new Map(),
     unavailable: new Map(),
     warnedVendors: new Set(),
+    // Every agent call goes through the one wrapper in modelCall.ts, by way of this provider.
+    wrap: (provider) =>
+      withRetries(provider, {
+        providersFor: (agent) => self.providersFor(agent),
+        budgetFor: (jobId) => self.budgetFor(jobId),
+        unfinished,
+        logger: options.logger,
+        callOptions: options.callOptions,
+      }),
   };
   for (const modelId of configuredModelIds(config.models)) {
     register(modelId, state, options);
   }
 
-  const budgets = new Map<string, JobCallCounter>();
-  const pick = (modelId: string): ModelProvider | undefined =>
-    state.providers.has(modelId) ? state.providers.get(modelId) : undefined;
+  const pick = (modelId: string): ModelProvider | undefined => state.raw.get(modelId);
 
-  return {
+  const self: ModelRuntime = {
     runtime: new OmegaRuntime({ providers: state.providers }),
     providers: state.providers,
     unavailable: state.unavailable,
@@ -165,5 +186,7 @@ export function createModelRuntime(options: ModelRuntimeOptions): ModelRuntime {
       }
       return counter;
     },
+    unfinishedReason: (jobId) => unfinished.get(jobId),
   };
+  return self;
 }
