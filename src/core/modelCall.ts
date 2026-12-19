@@ -1,9 +1,9 @@
 // The one wrapper every model call goes through. It retries 429 (rate limited) and 503
 // (model busy) with exponential backoff and jitter, tries the fallback model after the primary
 // is used up, and gives up as "unfinished" (never "failed") so a later run picks the job up.
+import { shortError } from "./errorText.js";
 import type { LogEvent } from "./log.js";
 import { formatDuration } from "./log.js";
-import { redact } from "./redact.js";
 import type { JobCallCounter } from "./runtime.js";
 
 /** What the wrapper needs from a provider; Omega's `ModelProvider` fits it. */
@@ -52,7 +52,6 @@ export const DEFAULT_BASE_DELAY_MS = 2_000;
 export const DEFAULT_MAX_DELAY_MS = 5 * 60_000;
 export const DEFAULT_TOTAL_BUDGET_MS = 20 * 60_000;
 const JITTER_SHARE = 0.1;
-const MAX_REASON_LENGTH = 300;
 
 const systemClock: Clock = {
   now: () => Date.now(),
@@ -152,7 +151,7 @@ const RETRY_LABELS: Readonly<Record<number, string>> = {
 };
 
 function safeReason(error: unknown): string {
-  return redact(messageOf(error)).replaceAll(/\s+/g, " ").slice(0, MAX_REASON_LENGTH);
+  return shortError(messageOf(error));
 }
 
 interface Settings {

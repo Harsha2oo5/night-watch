@@ -95,6 +95,18 @@ describe("callModel", () => {
     expect(clock.waits).toEqual([23_963]);
   });
 
+  it("returns a short, redacted reason for an error that is not retried", async () => {
+    const { options } = setup();
+    const body = `denied for organization \`org_01abcdefghijklmnop\` api_key=sk-abcdefghijklmnop1234 ${"x".repeat(600)}`;
+    const primary = fakeModel("groq:a", [new HttpError(400, body)]);
+    const result = await callModel("req", { primary }, options);
+    expect(result.status).toBe("error");
+    const reason = result.status === "error" ? result.reason : "";
+    expect(reason.length).toBeLessThanOrEqual(200);
+    expect(reason).not.toContain("org_01");
+    expect(reason).not.toContain("sk-abc");
+  });
+
   it("logs MODEL BUSY for a 503 and doubles the wait each time", async () => {
     const { options, clock, events } = setup();
     const primary = fakeModel("groq:a", [new HttpError(503), new HttpError(503), "ok"]);

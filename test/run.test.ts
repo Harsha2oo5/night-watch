@@ -316,6 +316,19 @@ describe("logEventFor", () => {
     expect(logged).toMatchObject({ event: "STEP END", agent: "tester", outcome: "OK", durationMs: 134_000 });
   });
 
+  it("cuts a provider's whole error body to a short message that keeps the status and the retry hint", () => {
+    const body =
+      '429 {"error":{"message":"Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01abcdefghijklmnop` service tier `on_demand` ' +
+      "on tokens per minute (TPM): Limit 8000, Used 7000, Requested 2000. Please try again in 23.9625s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing\",\"type\":\"tokens\"}}";
+    for (const kind of ["workflow.step.failed", "workflow.failed", "workflow.step.retrying"] as const) {
+      const message = logEventFor(event({ kind, nodeId: "reporter", error: body }))?.message ?? "";
+      expect(message.length).toBeLessThanOrEqual(200);
+      expect(message).toMatch(/^429 /);
+      expect(message).toContain("Please try again in 23.9625s");
+      expect(message).not.toContain("org_01");
+    }
+  });
+
   it("logs a failed step as an error with its message", () => {
     expect(logEventFor(event({ kind: "workflow.step.failed", nodeId: "scout", error: "docker is not running" }))).toMatchObject({
       event: "ERROR",

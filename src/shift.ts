@@ -6,6 +6,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { FileWorkflowRunStore, workflowRunCheckpoint, type WorkflowRunRecord } from "@future-agi/omega-core";
 import { loadConfig, type NightWatchConfig } from "./core/config.js";
+import { shortError } from "./core/errorText.js";
 import { loadLedger, type Ledger, type LedgerEntry } from "./core/ledger.js";
 import { createRunLogger, type RunLogger } from "./core/log.js";
 import { openTeamMemory, type TeamMemory } from "./core/memory.js";
@@ -109,7 +110,7 @@ async function runOnce(deps: ShiftDeps): Promise<void> {
     await runner.resume(unfinished.recordId);
   } catch (error) {
     // A failed run must not end the shift: it is logged and the next scan tries again.
-    logger.log({ event: "ERROR", outcome: "RUN FAILED", message: messageOf(error) });
+    logger.log({ event: "ERROR", outcome: "RUN FAILED", message: shortError(messageOf(error)) });
   }
 }
 
@@ -182,8 +183,8 @@ async function finishShift(deps: ShiftDeps, runs: number): Promise<ShiftResult> 
   try {
     note = await deps.writeFinalReport();
   } catch (error) {
-    note = `final report failed: ${messageOf(error)}`;
-    deps.logger.log({ event: "ERROR", agent: "reporter", outcome: "FAILED", message: messageOf(error) });
+    note = `final report failed: ${shortError(messageOf(error))}`;
+    deps.logger.log({ event: "ERROR", agent: "reporter", outcome: "FAILED", message: shortError(messageOf(error)) });
   }
   deps.logger.log({ event: "SHIFT END", message: `${runs} run(s); ${note}` });
   return { reason: "ended", runs };

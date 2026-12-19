@@ -25,6 +25,7 @@ import {
 } from "@future-agi/omega-core";
 import { loadAgents } from "../agents/index.js";
 import type { NightWatchConfig } from "../core/config.js";
+import { shortError } from "../core/errorText.js";
 import { loadLedger, type Ledger, type LedgerEntry } from "../core/ledger.js";
 import { createRunLogger, type LogEvent, type RunLogger } from "../core/log.js";
 import { memoryLines, recordToolOutcome, withMemories, type TeamMemory } from "../core/memory.js";
@@ -336,6 +337,11 @@ function durationOf(event: AgentWorkflowStreamEvent): number | undefined {
   return step === undefined ? undefined : Date.parse(step.endedAt) - Date.parse(step.startedAt);
 }
 
+/** The error of an event, short and redacted: a provider's whole error body does not belong in the log. */
+function errorOf(event: AgentWorkflowStreamEvent): string | undefined {
+  return event.error === undefined ? undefined : shortError(event.error);
+}
+
 function handoffOf(event: AgentWorkflowStreamEvent): LogEvent | undefined {
   const from = event.currentNodeIds ?? [];
   const to = event.nextNodeIds ?? [];
@@ -360,7 +366,7 @@ const EVENT_LOGS: Partial<Record<AgentWorkflowStreamEventKind, EventToLog>> = {
     agent: nodeOf(e),
     step: whereOf(e),
     outcome: "RETRY",
-    message: e.error,
+    message: errorOf(e),
   }),
   "workflow.step.failed": (e) => ({
     event: "ERROR",
@@ -368,13 +374,13 @@ const EVENT_LOGS: Partial<Record<AgentWorkflowStreamEventKind, EventToLog>> = {
     step: whereOf(e),
     outcome: "FAILED",
     durationMs: durationOf(e),
-    message: e.error,
+    message: errorOf(e),
   }),
   "workflow.step.waiting": (e) => ({ event: "STOPPED", agent: nodeOf(e), step: whereOf(e), outcome: "WAITING" }),
   "workflow.checkpointed": handoffOf,
   "workflow.subgraph.checkpointed": handoffOf,
   "workflow.waiting": (e) => ({ event: "STOPPED", agent: "workflow", step: whereOf(e), outcome: "WAITING" }),
-  "workflow.failed": (e) => ({ event: "ERROR", agent: "workflow", step: whereOf(e), outcome: "FAILED", message: e.error }),
+  "workflow.failed": (e) => ({ event: "ERROR", agent: "workflow", step: whereOf(e), outcome: "FAILED", message: errorOf(e) }),
 };
 
 /** The run-log line for a runner event, or undefined for an event the log leaves out (model stream chunks, ...). */
@@ -749,7 +755,7 @@ async function settle(
   try {
     output = await run();
   } catch (error) {
-    session.logger.log({ event: "ERROR", agent: "workflow", outcome: "FAILED", message: messageOf(error) });
+    session.logger.log({ event: "ERROR", agent: "workflow", outcome: "FAILED", message: shortError(messageOf(error)) });
     throw error;
   }
   const recordId = plan.recordId ?? output.id;
