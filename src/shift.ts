@@ -279,6 +279,7 @@ function reportJobOf(entry: LedgerEntry): ReportJob {
     branch: entry.branch,
     ...(entry.securityFix === true ? { securityFix: true } : {}),
     ...(entry.testMs === undefined ? {} : { testMs: entry.testMs }),
+    ...(entry.risk === undefined ? {} : { risk: entry.risk }),
   };
 }
 

@@ -372,6 +372,17 @@ describe("final report", () => {
     expect(text).toContain("- Unfinished jobs carried to the next night: 1");
   });
 
+  it("shows the reviewer's risk of a job that needs review", () => {
+    dir = mkdtempSync(path.join(tmpdir(), "shift-report-"));
+    const ledgerFile = path.join(dir, "ledger.json");
+    const finishedAt = new Date(Date.now() + 1000).toISOString();
+    loadLedger({ file: ledgerFile }).record({ jobId: "express@5.1.0", baseSha: SHA, verdict: "review", reason: "major jump", branch: "nw/express", fromVersion: "4.19.0", risk: "high", finishedAt });
+    const write = createFinalReport({ runId: "s", startedAt: Date.now() - 1000, ledgerFile, reportsDir: path.join(dir, "r") });
+    const text = readFileSync(write().replace("report ", ""), "utf8");
+    expect(text).toContain("| Package | What changed | Risk |");
+    expect(text).toContain("| express | major jump | high |");
+  });
+
   it("puts the model calls the shift counted into the run stats", () => {
     dir = mkdtempSync(path.join(tmpdir(), "shift-report-"));
     const tally = createTally();

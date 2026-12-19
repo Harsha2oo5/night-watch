@@ -33,6 +33,8 @@ export interface LedgerEntry {
   securityFix?: boolean;
   /** How long the tests took, in milliseconds. */
   testMs?: number;
+  /** Risk the reviewer gave the upgrade: `low`, `med` or `high`. */
+  risk?: string;
   /** ISO timestamp. */
   finishedAt: string;
 }

@@ -179,6 +179,8 @@ export interface JobDecision {
   note: string | undefined;
   flags: RuleId[];
   listFirst: boolean;
+  /** The reviewer's risk (`low`, `med` or `high`), when it gave one. */
+  risk?: string;
   /** False when the job has no verdict worth keeping (tests could not run): it is not recorded, so a later run retries it. */
   finished: boolean;
 }
@@ -217,6 +219,7 @@ export function decideJob(facts: JobFacts | undefined, modelContent: unknown, mo
   const outcome: TestOutcome = facts.tests.result;
   const pre = preVerdict({ outcome }, facts.job.jump, facts.job.security, facts.changelogFlags);
   const model = isRecord(modelContent) ? modelContent : {};
+  const risk = text(model, "risk")?.trim().toLowerCase();
   const final = enforceVerdict(model.verdict, pre);
   return {
     verdict: final.verdict,
@@ -225,6 +228,7 @@ export function decideJob(facts: JobFacts | undefined, modelContent: unknown, mo
     note: final.note,
     flags: pre.flags,
     listFirst: pre.listFirst,
+    ...(risk === undefined ? {} : { risk }),
     finished: true,
   };
 }
@@ -248,6 +252,7 @@ export function recordFinishedJob(
     fromVersion: facts.job.fromVersion,
     ...(facts.job.security === null ? {} : { securityFix: true }),
     ...(facts.tests.durationMs === undefined ? {} : { testMs: facts.tests.durationMs }),
+    ...(decision.risk === undefined ? {} : { risk: decision.risk }),
   });
 }
 

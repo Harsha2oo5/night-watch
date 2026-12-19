@@ -164,13 +164,25 @@ describe("decideJob", () => {
   it("does not finish a job whose facts are unreadable", () => {
     expect(decideJob(undefined, { verdict: "safe" })).toMatchObject({ verdict: "review", finished: false });
   });
+
+  it("does not finish a job whose model call was left unfinished, whatever the model said", () => {
+    const decision = decideJob(facts(), { verdict: "safe", reason: "ok" }, "every model is rate-limited");
+    expect(decision).toMatchObject({ verdict: "review", finished: false });
+    expect(decision.reason).toContain("every model is rate-limited");
+  });
+
+  it("carries the reviewer's risk, in lower case, and none when the reviewer gave none", () => {
+    expect(decideJob(facts(), { verdict: "review", reason: "major", risk: " HIGH " }).risk).toBe("high");
+    expect(decideJob(facts(), { verdict: "review", reason: "major" }).risk).toBeUndefined();
+    expect(decideJob(facts(), { verdict: "review", reason: "major", risk: 3 }).risk).toBeUndefined();
+  });
 });
 
 describe("recordFinishedJob", () => {
   it("writes a finished job to the ledger and is idempotent", () => {
     const ledger = loadLedger({ file: path.join(dir, "ledger.json") });
     const input = facts();
-    const decision = decideJob(input, { verdict: "review", reason: "major" });
+    const decision = decideJob(input, { verdict: "review", reason: "major", risk: "med" });
     const entry = recordFinishedJob(ledger, SHA, input, decision);
     expect(entry).toMatchObject({
       jobId: "express@5.1.0",
@@ -179,6 +191,7 @@ describe("recordFinishedJob", () => {
       reason: "major",
       branch: "night-watch/express-5.1.0",
       fromVersion: "4.19.0",
+      risk: "med",
     });
     recordFinishedJob(ledger, SHA, input, decision);
     expect(ledger.list()).toHaveLength(1);
@@ -197,13 +210,14 @@ describe("createReviewerHook", () => {
   type HookContext = Parameters<NonNullable<WorkflowStepHooks["afterNode"]>>[0];
   type HookOutcome = Parameters<NonNullable<WorkflowStepHooks["afterNode"]>>[1];
 
-  function setup() {
+  function setup(unfinishedReason?: (jobId: string) => string | undefined) {
     const events: LogEvent[] = [];
     const ledger = loadLedger({ file: path.join(dir, "ledger.json") });
     const hook = createReviewerHook({
       ledger,
       baseSha: () => Promise.resolve(SHA),
       logger: { log: (event) => void events.push(event) },
+      unfinishedReason,
     });
     const context = (nodeId: string, nodeInput: unknown): HookContext =>
       ({ node: { id: nodeId }, nodeInput }) as unknown as HookContext;
@@ -232,7 +246,16 @@ describe("createReviewerHook", () => {
       },
     });
     expect(ledger.get("express@5.1.0", SHA)?.verdict).toBe("broken");
+    expect(ledger.get("express@5.1.0", SHA)?.risk).toBe("low");
     expect(events).toMatchObject([{ event: "STEP END", agent: "reviewer", job: "express@5.1.0", outcome: "BROKEN" }]);
+  });
+
+  it("does not record a job whose model call was left unfinished", async () => {
+    const { events, ledger, hook, context, outcome } = setup((jobId) => (jobId === "express@5.1.0" ? "every model is rate-limited" : undefined));
+    await hook(context("reviewer", reviewInput()), outcome({ content: JSON.stringify({ verdict: "safe", reason: "fine", risk: "low" }) }));
+    expect(ledger.list()).toEqual([]);
+    expect(events[0]).toMatchObject({ outcome: "UNFINISHED" });
+    expect(events[0]?.message).toContain("rate-limited");
   });
 
   it("returns the bare answer when the output has no content wrapper", async () => {
