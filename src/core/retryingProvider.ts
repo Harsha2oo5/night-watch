@@ -75,11 +75,29 @@ function choiceFor(inner: ModelProvider, agent: AgentName | undefined, deps: Ret
   return { primary: counted(own.primary, deps.onAttempt), fallback: counted(own.fallback, deps.onAttempt) };
 }
 
+/** A function member is bound to the provider it came from; any other value is passed on as it is. */
 function forwardMember(target: ModelProvider, value: unknown): unknown {
   return typeof value === "function" ? (...args: unknown[]): unknown => Reflect.apply(value, target, args) : value;
 }
 
-/** Wraps `inner`; everything but `generate` (and `stream`, which would skip the retries) is forwarded to it. */
+/**
+ * Every member of `inner`, own or inherited (symbol keys too), except `generate`, `stream` and the constructor. A plain
+ * object copies them: a Proxy over a frozen provider may not hide or replace its non-configurable members.
+ */
+function forwardedMembers(inner: ModelProvider): Record<string | symbol, unknown> {
+  const members: Record<string | symbol, unknown> = {};
+  for (let owner: object | null = inner; owner !== null && owner !== Object.prototype; owner = Object.getPrototypeOf(owner) as object | null) {
+    for (const key of Reflect.ownKeys(owner)) {
+      if (key === "generate" || key === "stream" || key === "constructor" || key in members) {
+        continue;
+      }
+      members[key] = forwardMember(inner, Reflect.get(inner, key, inner));
+    }
+  }
+  return members;
+}
+
+/** Wraps `inner`: a new provider with its members, a retrying `generate` and no `stream` (which would skip the retries). */
 export function withRetries(inner: ModelProvider, deps: RetryingDeps): ModelProvider {
   const generate = async (request: ModelRequest): Promise<ModelResponse> => {
     const agent = agentOf(request);
@@ -110,15 +128,5 @@ export function withRetries(inner: ModelProvider, deps: RetryingDeps): ModelProv
     return unfinishedResponse(agent, reason);
   };
 
-  return new Proxy(inner, {
-    get(target, property) {
-      if (property === "generate") {
-        return generate;
-      }
-      return property === "stream" ? undefined : forwardMember(target, Reflect.get(target, property, target));
-    },
-    has(target, property) {
-      return property !== "stream" && Reflect.has(target, property);
-    },
-  });
+  return { ...forwardedMembers(inner), generate } as ModelProvider;
 }
