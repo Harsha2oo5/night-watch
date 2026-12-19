@@ -34,7 +34,7 @@ flowchart LR
         STORE[("Omega run store<br/>state/workflow-runs.json")]
         LEDGER[("Job ledger<br/>state/ledger.json")]
         LOGS["runs/&lt;run-id&gt;.log<br/>runs/&lt;run-id&gt;.jsonl"]
-        REPORT["reports/morning-&lt;date&gt;.md"]
+        REPORT["reports/morning-&lt;date&gt;-&lt;shift id&gt;.md"]
         TARGET["targets/&lt;repo&gt;<br/>+ work/&lt;job&gt; worktrees"]
         subgraph Docker["Docker sandbox"]
             CT["One container per job:<br/>npm ci, build, test"]
@@ -87,7 +87,7 @@ flowchart TD
     end
 
     MAP --> REP
-    REP["Reporter · agent<br/>writes reports/morning-&lt;date&gt;.md"]
+    REP["Reporter · agent<br/>writes reports/morning-&lt;date&gt;-&lt;shift id&gt;.md"]
     REP --> OUT([output:<br/>report path + summary counts])
 ```
 

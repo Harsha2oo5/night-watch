@@ -297,17 +297,18 @@ export function writeReport(input: ReportInput, options: ReportOptions = {}): Re
 }
 
 // ---------------------------------------------------------------------------------------------
-// The morning report: one file per shift, written to reports/morning-<date>.md.
+// The morning report: one file per shift, written to reports/morning-<date>-<shift id>.md.
 // ---------------------------------------------------------------------------------------------
 
 /** Longest text of each kind in a table cell or list line. */
 const LIMIT = { name: 32, branch: 40, why: 60, change: 70, step: 50, cause: 60, memory: 120 } as const;
 
-export function morningFileName(date: string): string {
+/** The shift id is part of the name, so a second shift on the same day never replaces the first one's report. */
+export function morningFileName(date: string, shiftId: string): string {
   if (!DATE_PATTERN.test(date)) {
     throw new Error(`Invalid report date ${JSON.stringify(date)}: expected YYYY-MM-DD`);
   }
-  return `morning-${date}.md`;
+  return `morning-${date}-${safeRunId(shiftId)}.md`;
 }
 
 /** `8 upgrades safe to merge · 3 need review · 2 broken`, with the real counts. */
@@ -471,13 +472,14 @@ export function renderMorningReport(input: ReportInput, date: string, memories?:
 }
 
 /**
- * Writes the report of one shift to `reports/morning-<date>.md`. Writing it again for the same
- * date replaces the file, so the call is idempotent. Never writes outside `reportsDir`.
+ * Writes the report of one shift to `reports/morning-<date>-<shift id>.md`. Writing it again for
+ * the same shift replaces its own file, so the call is idempotent; another shift (even on the same
+ * date) has another file and is never overwritten. Never writes outside `reportsDir`.
  */
 export function writeMorningReport(input: ReportInput, options: ReportOptions = {}): ReportResult {
   const { reportsDir = DEFAULT_REPORTS_DIR, now = () => new Date(), memories } = options;
   const date = input.date ?? now().toISOString().slice(0, 10);
-  const file = path.resolve(reportsDir, morningFileName(date));
+  const file = path.resolve(reportsDir, morningFileName(date, input.runId));
   const text = renderMorningReport(input, date, memories?.());
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileAtomic(file, text);

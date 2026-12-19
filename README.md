@@ -27,7 +27,7 @@ flowchart TD
     end
 
     MAP --> REP
-    REP["Reporter · agent<br/>writes reports/morning-&lt;date&gt;.md"]
+    REP["Reporter · agent<br/>writes reports/morning-&lt;date&gt;-&lt;shift id&gt;.md"]
     REP --> OUT([output:<br/>report path + summary counts])
 ```
 
@@ -99,7 +99,7 @@ Manual:
 | Path | Contents |
 |---|---|
 | `runs/` | Run logs: `<run-id>.log` (readable) and `<run-id>.jsonl` |
-| `reports/` | Morning reports: `morning-<date>.md` |
+| `reports/` | Morning reports: `morning-<date>-<shift id>.md` |
 | `state/` | Checkpoints, ledger, memory (git-ignored) |
 
 ## Proof

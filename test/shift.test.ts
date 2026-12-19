@@ -345,7 +345,7 @@ describe("final report", () => {
     expect(text).not.toContain("@scope/pkg"); // skipped jobs are counted, not listed
     expect(text).not.toContain("old@");
     expect(text).toContain("- Flaky tests seen: 0");
-    expect(path.basename(file)).toBe("morning-2026-12-18.md");
+    expect(path.basename(file)).toBe("morning-2026-12-18-shift-test.md");
     expect(text).toContain("- Jobs: 1 done, 1 skipped");
     expect(text).toContain("- Shift length: 2h 0m");
     expect(text).toContain("- Resumes: not tracked");

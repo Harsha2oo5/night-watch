@@ -173,23 +173,35 @@ describe("morning report for an all-broken night", () => {
 });
 
 describe("writeMorningReport", () => {
-  it("writes reports/morning-<date>.md once per shift, overwriting on a repeat", () => {
+  it("writes reports/morning-<date>-<shift id>.md once per shift, overwriting only its own file on a repeat", () => {
     const first = writeMorningReport(FIXTURE, { reportsDir: dir });
     const second = writeMorningReport({ ...FIXTURE, summary: { ...FIXTURE.summary, jobsDone: 9 } }, { reportsDir: dir });
-    expect(second.path).toBe(path.join(dir, "morning-2026-12-18.md"));
+    expect(second.path).toBe(path.join(dir, `morning-2026-12-18-${FIXTURE.runId}.md`));
     expect(first.counts).toEqual({ safe: 3, review: 2, broken: 2, skipped: 1 });
-    expect(readdirSync(dir)).toEqual(["morning-2026-12-18.md"]);
+    expect(readdirSync(dir)).toEqual([`morning-2026-12-18-${FIXTURE.runId}.md`]);
     expect(readFileSync(second.path, "utf8")).toContain("- Jobs: 9 done");
     expect(second.bytes).toBe(Buffer.byteLength(readFileSync(second.path, "utf8"), "utf8"));
   });
 
+  it("keeps the report of an earlier shift on the same date", () => {
+    const early = writeMorningReport({ ...FIXTURE, runId: "shift-20261218010000" }, { reportsDir: dir });
+    const earlyText = readFileSync(early.path, "utf8");
+    const late = writeMorningReport({ ...FIXTURE, runId: "shift-20261218230000", summary: { ...FIXTURE.summary, jobsDone: 9 } }, { reportsDir: dir });
+
+    expect(path.basename(early.path)).toBe("morning-2026-12-18-shift-20261218010000.md");
+    expect(path.basename(late.path)).toBe("morning-2026-12-18-shift-20261218230000.md");
+    expect(readdirSync(dir).sort()).toEqual(["morning-2026-12-18-shift-20261218010000.md", "morning-2026-12-18-shift-20261218230000.md"]);
+    expect(readFileSync(early.path, "utf8")).toBe(earlyText);
+    expect(readFileSync(late.path, "utf8")).toContain("- Jobs: 9 done");
+  });
+
   it("takes the date from the clock when none is given", () => {
-    const result = writeMorningReport({ ...FIXTURE, date: undefined }, { reportsDir: dir, now: () => new Date("2027-01-02T03:04:05Z") });
-    expect(path.basename(result.path)).toBe("morning-2027-01-02.md");
+    const result = writeMorningReport({ ...FIXTURE, date: undefined, runId: "shift-1" }, { reportsDir: dir, now: () => new Date("2027-01-02T03:04:05Z") });
+    expect(path.basename(result.path)).toBe("morning-2027-01-02-shift-1.md");
   });
 
   it("rejects a bad date without writing", () => {
-    expect(() => morningFileName("tomorrow")).toThrow(/Invalid report date/);
+    expect(() => morningFileName("tomorrow", "shift-1")).toThrow(/Invalid report date/);
     expect(() => writeMorningReport({ ...FIXTURE, date: "tomorrow" }, { reportsDir: dir })).toThrow(/Invalid report date/);
     expect(readdirSync(dir)).toEqual([]);
   });

@@ -18,7 +18,7 @@ are risky, and why.
 | Upgrader | Takes the next job, creates branch `night-watch/<pkg>-<version>`, upgrades that one package, reads its changelog or release notes for breaking changes. | Tester |
 | Tester | Installs, then runs the target's build and test commands, inside the Docker sandbox; records pass/fail, duration and the failing test names. Re-runs a failure once to tell a flaky test from a real break. | Reviewer |
 | Reviewer | Judges each result: `safe` (tests pass, patch/minor), `review` (tests pass, major or notable changelog notes), `broken` (tests fail, with the likely cause). | Reporter |
-| Reporter | Writes `reports/morning-<date>.md`: summary first, then a table per verdict, with branch names, test evidence and the changelog lines that matter. | none |
+| Reporter | Writes `reports/morning-<date>-<shift id>.md`: summary first, then a table per verdict, with branch names, test evidence and the changelog lines that matter. | none |
 
 Each handoff is a saved record, not a chat message, so any agent can pick up the
 work from the record alone.

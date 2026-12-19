@@ -282,7 +282,7 @@ function reportJobOf(entry: LedgerEntry): ReportJob {
   };
 }
 
-/** Writes reports/morning-<date>.md for the whole shift from the ledger; returns the note for SHIFT END. */
+/** Writes reports/morning-<date>-<shift id>.md for the whole shift from the ledger; returns the note for SHIFT END. */
 export function createFinalReport(options: FinalReportOptions): () => string {
   const now = options.now ?? Date.now;
   const { memory, stats } = options;
