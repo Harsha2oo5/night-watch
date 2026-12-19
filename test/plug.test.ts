@@ -1,9 +1,12 @@
 import { readFileSync } from "node:fs";
 import { FileWorkflowRunStore } from "@future-agi/omega-core";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadLedger } from "../src/core/ledger.js";
 import { findUnfinishedRun, resumeRun, startRun } from "../src/workflow/run.js";
 import { SHA, THREE_JOBS, createHarness, type Harness } from "./helpers/workflowHarness.js";
+
+// Runs the whole workflow with real timers: about 4.6 s alone, over the 5 s default when the machine is busy. Raised for this file only.
+vi.setConfig({ testTimeout: 30_000 });
 
 let harness: Harness | undefined;
 
