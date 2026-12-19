@@ -63,6 +63,16 @@ Steps:
    npm run shift
    ```
 
+For machine-specific settings, copy night-watch.config.json to night-watch.local.json, edit it, and run with NIGHT_WATCH_CONFIG=night-watch.local.json (`night-watch.local.json` is git-ignored; relative paths in it resolve from its folder):
+
+```bash
+NIGHT_WATCH_CONFIG=night-watch.local.json npm run shift
+```
+
+```powershell
+$env:NIGHT_WATCH_CONFIG="night-watch.local.json"; npm run shift
+```
+
 The shift runs for `shiftHours` (7 by default), re-scans every `scanEveryMinutes`, and stops with Ctrl+C.
 
 ### Antivirus or corporate proxy HTTPS inspection
