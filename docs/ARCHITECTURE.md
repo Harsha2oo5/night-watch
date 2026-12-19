@@ -86,8 +86,7 @@ flowchart TD
         UP --> TEST --> REV
     end
 
-    MAP --> BATCH["Batch check · tool node (stretch goal)<br/>all 'safe' upgrades together<br/>on one branch → test"]
-    BATCH --> REP
+    MAP --> REP
     REP["Reporter · agent<br/>writes reports/morning-&lt;date&gt;.md"]
     REP --> OUT([output:<br/>report path + summary counts])
 ```
@@ -98,7 +97,6 @@ flowchart TD
 | Upgrader | `agent` | `groq:openai/gpt-oss-20b` (fallback `gemini:gemini-3.6-flash`) | `prepare_worktree`, `apply_upgrade`, `fetch_changelog` | Branch, diff summary, changelog notes |
 | Tester | `tool` | none | `run_in_sandbox` | Exit codes, durations, failing tests, a flaky flag |
 | Reviewer | `agent` | `groq:openai/gpt-oss-120b` (fallback `gemini:gemini-3.6-flash`) | none (it reads its input only) | `{ verdict, reason, risk }` |
-| Batch check | `tool` | none | `run_in_sandbox` | Combined result |
 | Reporter | `agent` | `groq:openai/gpt-oss-120b` (fallback `gemini:gemini-3.6-flash`) | `write_report` | The morning report |
 
 **Handoffs** are the typed outputs one node passes to the next along the graph's
