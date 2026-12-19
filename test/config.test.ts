@@ -9,6 +9,7 @@ import {
   DEFAULT_SETTINGS,
   loadConfig,
   parseConfig,
+  resolveConfigPath,
 } from "../src/core/config.js";
 
 let dir: string;
@@ -237,6 +238,43 @@ describe("sandbox.extraCaCertPath", () => {
   });
 });
 
+describe("resolveConfigPath", () => {
+  it("defaults to night-watch.config.json in the working directory when the variable is unset", () => {
+    expect(resolveConfigPath({})).toBe(path.resolve("night-watch.config.json"));
+  });
+
+  it("treats an empty or blank variable as unset", () => {
+    expect(resolveConfigPath({ NIGHT_WATCH_CONFIG: "" })).toBe(path.resolve("night-watch.config.json"));
+    expect(resolveConfigPath({ NIGHT_WATCH_CONFIG: "   " })).toBe(path.resolve("night-watch.config.json"));
+  });
+
+  it("resolves a relative path from the working directory", () => {
+    expect(resolveConfigPath({ NIGHT_WATCH_CONFIG: "night-watch.local.json" })).toBe(
+      path.resolve("night-watch.local.json"),
+    );
+    expect(resolveConfigPath({ NIGHT_WATCH_CONFIG: " conf/x.json " })).toBe(path.resolve("conf", "x.json"));
+  });
+
+  it("keeps an absolute path as given", () => {
+    const absolute = path.join(dir, "elsewhere", "my.json");
+    expect(resolveConfigPath({ NIGHT_WATCH_CONFIG: absolute })).toBe(absolute);
+  });
+
+  it("reads process.env by default", () => {
+    const previous = process.env.NIGHT_WATCH_CONFIG;
+    process.env.NIGHT_WATCH_CONFIG = "from-env.json";
+    try {
+      expect(resolveConfigPath()).toBe(path.resolve("from-env.json"));
+    } finally {
+      if (previous === undefined) {
+        delete process.env.NIGHT_WATCH_CONFIG;
+      } else {
+        process.env.NIGHT_WATCH_CONFIG = previous;
+      }
+    }
+  });
+});
+
 describe("loadConfig", () => {
   it("loads a file and resolves targetRepo against its folder", () => {
     const nested = path.join(dir, "nested");
@@ -279,6 +317,25 @@ describe("loadConfig", () => {
       expect(loadConfig().targetRepo).toBe(path.join(dir, "t"));
     } finally {
       process.chdir(previous);
+    }
+  });
+
+  it("reads the file named by NIGHT_WATCH_CONFIG when loading with no argument", () => {
+    const previousDir = process.cwd();
+    const previousEnv = process.env.NIGHT_WATCH_CONFIG;
+    writeFileSync(path.join(dir, "night-watch.config.json"), JSON.stringify({ targetRepo: "default" }));
+    writeFileSync(path.join(dir, "night-watch.local.json"), JSON.stringify({ targetRepo: "local" }));
+    process.chdir(dir);
+    process.env.NIGHT_WATCH_CONFIG = "night-watch.local.json";
+    try {
+      expect(loadConfig().targetRepo).toBe(path.join(dir, "local"));
+    } finally {
+      process.chdir(previousDir);
+      if (previousEnv === undefined) {
+        delete process.env.NIGHT_WATCH_CONFIG;
+      } else {
+        process.env.NIGHT_WATCH_CONFIG = previousEnv;
+      }
     }
   });
 

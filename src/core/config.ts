@@ -65,6 +65,18 @@ export const DEFAULT_SETTINGS = {
 
 export const DEFAULT_CONFIG_FILE = "night-watch.config.json";
 
+/** Environment variable that names the config file to use instead of the default. */
+export const CONFIG_PATH_ENV = "NIGHT_WATCH_CONFIG";
+
+/**
+ * The config file to load: `NIGHT_WATCH_CONFIG` when set and not blank, else `night-watch.config.json`.
+ * A relative path resolves from the current working directory.
+ */
+export function resolveConfigPath(env: NodeJS.ProcessEnv = process.env): string {
+  const configured = env[CONFIG_PATH_ENV]?.trim();
+  return path.resolve(configured ? configured : DEFAULT_CONFIG_FILE);
+}
+
 /** Thrown for a missing, unreadable or invalid config file. `problems` lists every issue found. */
 export class ConfigError extends Error {
   readonly problems: readonly string[];
@@ -307,8 +319,11 @@ function isNotFound(error: unknown): boolean {
   return error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOENT";
 }
 
-/** Reads, parses and validates a config file. Relative paths inside it resolve against its folder. */
-export function loadConfig(file: string = DEFAULT_CONFIG_FILE): NightWatchConfig {
+/**
+ * Reads, parses and validates a config file (see `resolveConfigPath` for the default).
+ * Relative paths inside it resolve against its folder.
+ */
+export function loadConfig(file: string = resolveConfigPath()): NightWatchConfig {
   const resolved = path.resolve(file);
   let text: string;
   try {
