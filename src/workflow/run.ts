@@ -783,9 +783,21 @@ export async function startRun(options: RunOptions): Promise<RunResult> {
   return settle(session, plan, () => session.runner.run(workflow, withSignals(input, options)));
 }
 
-function runIdOf(record: WorkflowRunRecord): string {
+/**
+ * The night-watch run id (the name of the run's log files) of a stored record. A run that was
+ * killed has only the records the checkpoint saver appended, which carry no `metadata`: its
+ * name is then in the run input that `startRun` stored. The record id is the last resort.
+ */
+export function runIdOf(record: WorkflowRunRecord): string {
+  const fromInput = record.input.input;
+  if (typeof fromInput === "object" && fromInput !== null && !Array.isArray(fromInput)) {
+    const named = (fromInput as { runId?: unknown }).runId;
+    if (typeof named === "string" && named !== "") {
+      return named;
+    }
+  }
   const stored = record.metadata?.runId;
-  return typeof stored === "string" ? stored : record.id;
+  return typeof stored === "string" && stored !== "" ? stored : record.id;
 }
 
 /** Continues a stored run from its latest checkpoint; steps that finished are not run again. */

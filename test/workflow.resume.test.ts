@@ -1,7 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadLedger } from "../src/core/ledger.js";
-import { findUnfinishedRun, resumeRun, startRun } from "../src/workflow/run.js";
+import { findUnfinishedRun, resumeRun, runIdOf, startRun } from "../src/workflow/run.js";
 import { EXPRESS, LODASH, RUN_NAME, SHA, createHarness, type Harness } from "./helpers/workflowHarness.js";
 
 // Runs the whole workflow with real timers: 3-5 s alone, over the 5 s default when the machine is busy. Raised for this file only.
@@ -79,6 +79,51 @@ describe("night-watch workflow, resume", () => {
     expect(added).toMatch(/REPORTER\s+STEP START\s+reporter\s+agent/);
     expect(added).toMatch(/OUTPUT\s+STEP START\s+output\s+output/);
     expect(added).not.toMatch(/SCOUT|UPGRADER|TESTER|REVIEWER/);
+  });
+
+  it("resumes a run the store kept without metadata under its own run id and appends to its log", async () => {
+    const started = drainDuringJobs();
+    harness = started.harness;
+    const first = await startRun(harness.options({ drain: started.drain.signal }));
+
+    // A killed run leaves only the records the checkpoint saver appended: no `metadata`, so no `runId` there.
+    const stored = await harness.store.get(first.recordId);
+    expect(stored).toBeDefined();
+    if (stored === undefined) {
+      return;
+    }
+    await harness.store.save({ workflow: stored.workflow, input: stored.input, run: stored.run, createdAt: stored.createdAt });
+    const bare = await harness.store.get(first.recordId);
+    expect(bare?.metadata?.runId).toBeUndefined();
+    expect(bare === undefined ? undefined : runIdOf(bare)).toBe(RUN_NAME);
+
+    const logBefore = readFileSync(first.logPath, "utf8");
+    const jsonlBefore = readFileSync(first.logPath.replace(/\.log$/, ".jsonl"), "utf8");
+    const resumed = await resumeRun(first.recordId, harness.options({ runId: undefined }));
+
+    expect(resumed.runId).toBe(RUN_NAME);
+    expect(resumed.logPath).toBe(first.logPath);
+    expect(readdirSync(harness.logDir).sort()).toEqual([`${RUN_NAME}.jsonl`, `${RUN_NAME}.log`]);
+    const logAfter = readFileSync(first.logPath, "utf8");
+    const jsonlAfter = readFileSync(first.logPath.replace(/\.log$/, ".jsonl"), "utf8");
+    expect(logAfter.startsWith(logBefore)).toBe(true);
+    expect(logAfter.length).toBeGreaterThan(logBefore.length);
+    expect(jsonlAfter.startsWith(jsonlBefore)).toBe(true);
+    expect(logAfter.slice(logBefore.length)).toMatch(/WORKFLOW\s+RESUMED/);
+  });
+
+  it("names a stored run by its input, then its metadata, then its record id", async () => {
+    harness = createHarness();
+    const done = await startRun(harness.options());
+    const record = await harness.store.get(done.recordId);
+    expect(record).toBeDefined();
+    if (record === undefined) {
+      return;
+    }
+    const withInput = { ...record, input: { ...record.input, input: { runId: "from-input" } }, metadata: { runId: "from-meta" } };
+    expect(runIdOf(withInput)).toBe("from-input");
+    expect(runIdOf({ ...withInput, input: { ...record.input, input: "text" } })).toBe("from-meta");
+    expect(runIdOf({ ...withInput, input: { ...record.input, input: null }, metadata: {} })).toBe(record.id);
   });
 
   it("resumes from a store file opened again, as a new process would", async () => {

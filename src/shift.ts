@@ -18,6 +18,7 @@ import {
   DEFAULT_STORE_FILE,
   findUnfinishedRun,
   resumeRun,
+  runIdOf,
   startRun,
   type RunOptions,
 } from "./workflow/run.js";
@@ -196,10 +197,9 @@ async function finishShift(deps: ShiftDeps, runs: number): Promise<ShiftResult> 
 
 function describeUnfinished(record: WorkflowRunRecord): UnfinishedRun {
   const checkpoint = workflowRunCheckpoint(record, "latest");
-  const stored = record.metadata?.runId;
   return {
     recordId: record.id,
-    runId: typeof stored === "string" ? stored : record.id,
+    runId: runIdOf(record),
     node: checkpoint.nextNodeIds.join("+") || "start",
     step: `superstep ${checkpoint.superstep + 1}`,
   };
