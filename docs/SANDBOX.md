@@ -45,9 +45,29 @@ internet, so run Night Watch only on repositories you are willing to execute cod
 Locking the network down to the registry (a proxy container or an egress firewall) is
 a possible later hardening step.
 
+## Antivirus or corporate proxy HTTPS inspection
+Some antivirus tools (for example Avast Web Shield) and corporate proxies re-sign HTTPS
+traffic with their own root certificate. Windows trusts it, but the `node:22` container
+does not, so `npm` in the sandbox fails with `UNABLE_TO_VERIFY_LEAF_SIGNATURE`.
+Trust that certificate; do not turn the antivirus or TLS checks off.
+
+1. Export the root certificate as PEM into `state/extra-ca.pem` (`state/` is git-ignored).
+   In PowerShell, adjust the `*Avast*` filter to the issuer's name:
+   ```powershell
+   $cert = Get-ChildItem Cert:\CurrentUser\Root, Cert:\LocalMachine\Root | Where-Object Subject -like '*Avast*' | Select-Object -First 1
+   $b64 = [Convert]::ToBase64String($cert.RawData, 'InsertLineBreaks')
+   "-----BEGIN CERTIFICATE-----`n$b64`n-----END CERTIFICATE-----" | Set-Content -Encoding ascii state\extra-ca.pem
+   ```
+2. Add `"sandbox": { "extraCaCertPath": "state/extra-ca.pem" }` to `night-watch.config.json`
+   (a relative path resolves from the config file's folder; the file must exist).
+
+The file is mounted read-only at `/certs/extra-ca.pem`, and `NODE_EXTRA_CA_CERTS` and
+`NPM_CONFIG_CAFILE` point to it. Certificate verification stays on. When the setting is
+unset, the container arguments are unchanged.
+
 ## Tests
 
-- `test/sandbox.args.test.ts`: mount, workdir, limits, env allowlist, no host env leak.
+- `test/sandbox.args.test.ts`: mount, workdir, limits, env allowlist, no host env leak, extra CA mount and env.
 - `test/sandbox.run.test.ts`: tails, timeout kill, cleanup, with `spawn` mocked.
 - `test/sandbox.tool.test.ts`: the Omega tool's schema, annotations and execution.
 - `test/sandbox.integration.test.ts`: runs `node --version` in a real container. It is

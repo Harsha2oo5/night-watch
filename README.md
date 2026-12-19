@@ -65,6 +65,10 @@ Steps:
 
 The shift runs for `shiftHours` (7 by default), re-scans every `scanEveryMinutes`, and stops with Ctrl+C.
 
+### Antivirus or corporate proxy HTTPS inspection
+
+If `npm` in the sandbox fails with `UNABLE_TO_VERIFY_LEAF_SIGNATURE`, your antivirus or proxy re-signs HTTPS traffic with a root certificate that Windows trusts but the `node:22` container does not. Export that certificate as PEM to `state/extra-ca.pem` (git-ignored) and set `"sandbox": { "extraCaCertPath": "state/extra-ca.pem" }` in `night-watch.config.json`. Certificate verification stays on. Export steps: [docs/SANDBOX.md](docs/SANDBOX.md#antivirus-or-corporate-proxy-https-inspection).
+
 ## The pull-the-plug test
 
 Automated:
