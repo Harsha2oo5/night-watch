@@ -63,6 +63,6 @@ describe("run_in_sandbox tool", () => {
       {} as never,
     );
     expect(result).toMatchObject({ exitCode: 0, timedOut: false, stdoutTail: "v22.0.0" });
-    expect(spawnControl.calls[0]?.slice(-3)).toEqual(["sh", "-c", "node --version"]);
+    expect(spawnControl.calls.find((args) => args[0] === "run")?.slice(-3)).toEqual(["sh", "-c", "node --version"]);
   });
 });

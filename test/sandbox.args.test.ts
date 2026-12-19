@@ -6,6 +6,7 @@ import {
   EXTRA_CA_ENV,
   SANDBOX_ENV,
   SANDBOX_IMAGE,
+  SANDBOX_LABEL,
   buildDockerArgs,
   toDockerHostPath,
 } from "../src/tools/sandbox.js";
@@ -22,6 +23,13 @@ describe("buildDockerArgs", () => {
     const args = buildDockerArgs(base);
     expect(args[0]).toBe("run");
     expect(args).toContain("--rm");
+    expect(valueAfter(args, "--name")).toBe("night-watch-abc");
+  });
+
+  it("labels the container so a stale one can be found later", () => {
+    const args = buildDockerArgs(base);
+    expect(valueAfter(args, "--label")).toBe("night-watch.sandbox=1");
+    expect(SANDBOX_LABEL).toBe("night-watch.sandbox=1");
     expect(valueAfter(args, "--name")).toBe("night-watch-abc");
   });
 

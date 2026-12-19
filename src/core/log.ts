@@ -13,6 +13,7 @@ export const EVENT_TYPES = [
   "RESUMED",
   "STOPPED",
   "HEARTBEAT",
+  "WARN",
   "ERROR",
   "SHIFT END",
 ] as const;

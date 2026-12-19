@@ -13,7 +13,7 @@ import { openTeamMemory, type TeamMemory } from "./core/memory.js";
 import { installShutdown } from "./core/shutdown.js";
 import { createTally, type ShiftTally } from "./core/tally.js";
 import { writeMorningReport, type ReportJob } from "./tools/report.js";
-import { setSandboxExtraCaCertPath } from "./tools/sandbox.js";
+import { removeStaleSandboxes, setSandboxExtraCaCertPath } from "./tools/sandbox.js";
 import {
   DEFAULT_STORE_FILE,
   findUnfinishedRun,
@@ -328,6 +328,8 @@ async function main(): Promise<void> {
   const runId = shiftRunId();
   const logger = createRunLogger({ runId });
   const shutdown = installShutdown({ logger });
+  // Before any run starts or resumes: a hard kill can leave a container running on a worktree.
+  await removeStaleSandboxes({ logger });
   const memory = openTeamMemory();
   const tally = createTally();
   const tracked = trackRunner(createRunner({ config, drain: shutdown.drain, memory, tally }));

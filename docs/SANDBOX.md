@@ -30,6 +30,14 @@ by the Tester.
 | Memory / CPUs / PIDs | `2g` / `2` / `512` | A runaway test cannot starve the host |
 | Privileges | `--security-opt no-new-privileges` | No privilege escalation inside the container |
 
+**Leftover containers:** killing the Node process (`taskkill /F`, a power cut) stops the
+`docker` client but not the container, which keeps running on its worktree. Every container
+carries the label `night-watch.sandbox=1`. `npm run shift` calls `removeStaleSandboxes()`
+once at the start, before it starts or resumes any run: it runs `docker ps -q --filter
+label=night-watch.sandbox=1` and `docker rm -f` on each result, and logs a `WARN` line. Before
+it starts a run, `runInSandbox` also removes any container of the same name. A docker
+failure there is logged and never stops the shift.
+
 **Windows paths:** Docker Desktop accepts a native path, so `C:\x\y` is passed as
 `-v "C:\x\y:/work"`. Only separators and dot segments are normalized.
 
@@ -68,7 +76,7 @@ unset, the container arguments are unchanged.
 ## Tests
 
 - `test/sandbox.args.test.ts`: mount, workdir, limits, env allowlist, no host env leak, extra CA mount and env.
-- `test/sandbox.run.test.ts`: tails, timeout kill, cleanup, with `spawn` mocked.
+- `test/sandbox.run.test.ts`: tails, timeout kill, cleanup, stale-container removal, with `spawn` mocked.
 - `test/sandbox.tool.test.ts`: the Omega tool's schema, annotations and execution.
 - `test/sandbox.integration.test.ts`: runs `node --version` in a real container. It is
   skipped automatically when `docker info` fails.

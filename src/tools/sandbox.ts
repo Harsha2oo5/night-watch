@@ -4,11 +4,15 @@ import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { tool } from "@future-agi/omega-core";
+import type { RunLogger } from "../core/log.js";
 import { redact } from "../core/redact.js";
 
 export const SANDBOX_IMAGE = "node:22";
 export const CONTAINER_WORKDIR = "/work";
 export const CONTAINER_NAME_PREFIX = "night-watch-";
+/** Label every sandbox container carries, so containers left by an earlier process can be found. */
+export const SANDBOX_LABEL_KEY = "night-watch.sandbox";
+export const SANDBOX_LABEL = `${SANDBOX_LABEL_KEY}=1`;
 
 /**
  * The only environment variables a container receives. Docker passes nothing from the
@@ -98,6 +102,8 @@ export function buildDockerArgs(input: DockerArgsInput): string[] {
     "--rm",
     "--name",
     input.name,
+    "--label",
+    SANDBOX_LABEL,
     "--memory",
     limits.memory,
     "--cpus",
@@ -191,6 +197,75 @@ function runDockerHelper(spawnFn: SpawnFn, args: string[]): Promise<void> {
   });
 }
 
+/** Runs one docker command and collects its stdout; `ok` is false when it failed or could not start. Never throws. */
+function runDockerCapture(spawnFn: SpawnFn, args: string[]): Promise<{ ok: boolean; stdout: string }> {
+  return new Promise((resolve) => {
+    let child: ChildProcess;
+    try {
+      child = spawnFn("docker", args);
+    } catch {
+      resolve({ ok: false, stdout: "" });
+      return;
+    }
+    let stdout = "";
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr?.resume();
+    child.once("error", () => resolve({ ok: false, stdout }));
+    child.once("close", (code: number | null) => resolve({ ok: code === 0, stdout }));
+  });
+}
+
+export interface RemoveStaleOptions {
+  spawn?: SpawnFn;
+  /** Where the removal is reported (a WARN line); nothing is logged when no container was left. */
+  logger?: Pick<RunLogger, "log">;
+}
+
+/**
+ * Removes sandbox containers an earlier process left running (a hard kill stops the docker
+ * client but not the container). Call it once at the start of a shift, before any run starts
+ * or resumes. Never throws: when docker is missing or fails, it logs that and goes on.
+ * Returns the ids it removed.
+ */
+export async function removeStaleSandboxes(options: RemoveStaleOptions = {}): Promise<string[]> {
+  const spawnFn = options.spawn ?? defaultSpawn;
+  const warn = (message: string): void => {
+    try {
+      options.logger?.log({ event: "WARN", agent: "sandbox", message });
+    } catch {
+      // Logging must not make the cleanup fail.
+    }
+  };
+  try {
+    const listed = await runDockerCapture(spawnFn, ["ps", "-q", "--filter", `label=${SANDBOX_LABEL}`]);
+    if (!listed.ok) {
+      warn("could not list stale sandbox containers (is docker available?); continuing");
+      return [];
+    }
+    const ids = listed.stdout.split(/\s+/).filter((id) => id !== "");
+    const removed: string[] = [];
+    for (const id of ids) {
+      if ((await runDockerCapture(spawnFn, ["rm", "-f", id])).ok) {
+        removed.push(id);
+      }
+    }
+    if (ids.length > 0) {
+      const failed = ids.length - removed.length;
+      warn(
+        `removed ${removed.length} stale sandbox container(s) left by an earlier process: ${removed.join(", ")}` +
+          (failed > 0 ? `; ${failed} could not be removed` : ""),
+      );
+    }
+    return removed;
+  } catch (error) {
+    warn(`stale sandbox cleanup failed: ${error instanceof Error ? error.message : String(error)}; continuing`);
+    return [];
+  }
+}
+
 /**
  * Runs `command` in a fresh container with `worktreePath` mounted at /work. Kills the
  * container on timeout and always removes it, so nothing is left behind. Never throws
@@ -216,6 +291,9 @@ export async function runInSandbox(
   const started = Date.now();
   let timedOut = false;
   let exitCode = EXIT_NOT_RUN;
+
+  // A container with this name left by an earlier process would still be running on the same worktree.
+  await runDockerHelper(spawnFn, ["rm", "-f", name]);
 
   try {
     const child = spawnFn("docker", args);
