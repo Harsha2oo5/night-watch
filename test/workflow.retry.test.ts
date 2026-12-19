@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadLedger } from "../src/core/ledger.js";
-import { createTally } from "../src/core/tally.js";
+import { createTally, type ShiftTally } from "../src/core/tally.js";
+import { createFinalReport } from "../src/shift.js";
 import { startRun, type RunOptions } from "../src/workflow/run.js";
 import { createHarness, type Harness } from "./helpers/workflowHarness.js";
 
@@ -58,6 +59,13 @@ function rateLimited(harness: Harness, agentId: string, times: number) {
   return { extra, clock };
 }
 
+/** The "Unfinished jobs" figure of the shift's morning report, written from the ledger and the tally of the run. */
+function unfinishedStat(run: Harness, tally: ShiftTally): string {
+  const write = createFinalReport({ runId: "shift-retry", startedAt: 0, ledgerFile: run.ledgerFile, reportsDir: run.reportsDir, tally });
+  const text = readFileSync(write().replace("report ", ""), "utf8");
+  return /Unfinished jobs carried to the next night: (\d+)/.exec(text)?.[1] ?? "missing";
+}
+
 let harness: Harness | undefined;
 
 afterEach(() => {
@@ -71,6 +79,7 @@ describe("model calls of the agents in a real run", () => {
     const { extra, clock } = rateLimited(harness, "night-watch-reviewer", 1);
     const tally = createTally();
     const result = await startRun(harness.options({ ...extra, tally }));
+    expect([...tally.scanned].sort()).toEqual(["express@5.1.0", "lodash@4.17.21"]);
 
     expect(result.output.status).toBe("succeeded");
     expect(clock.waits).toEqual([23_963]);
@@ -87,11 +96,13 @@ describe("model calls of the agents in a real run", () => {
   it("leaves the jobs unfinished, not failed, when the reviewer stays rate-limited", async () => {
     harness = createHarness();
     const { extra } = rateLimited(harness, "night-watch-reviewer", Number.POSITIVE_INFINITY);
-    const result = await startRun(harness.options(extra));
+    const tally = createTally();
+    const result = await startRun(harness.options({ ...extra, tally }));
 
     expect(result.output.status).toBe("succeeded");
     expect(harness.calls.models.reviewer).toBe(0);
     expect(loadLedger({ file: harness.ledgerFile }).list()).toEqual([]);
+    expect(unfinishedStat(harness, tally)).toBe("2");
     const log = readFileSync(result.logPath, "utf8");
     expect(log).toMatch(/REVIEWER\s+\S+\s+verdict\s+UNFINISHED/);
     expect(log).not.toContain("FAILED");
@@ -110,10 +121,13 @@ describe("model calls of the agents in a real run", () => {
   it("finishes the run, with every job in the ledger, when the reporter stays rate-limited", async () => {
     harness = createHarness();
     const { extra } = rateLimited(harness, "night-watch-reporter", Number.POSITIVE_INFINITY);
-    const result = await startRun(harness.options(extra));
+    const tally = createTally();
+    const result = await startRun(harness.options({ ...extra, tally }));
 
     expect(result.output.status).toBe("succeeded");
     expect(loadLedger({ file: harness.ledgerFile }).list()).toHaveLength(2);
+    // Every job finished: only the reporter step was left undone, and that is not a job.
+    expect(unfinishedStat(harness, tally)).toBe("0");
     expect(existsSync(harness.reportFile())).toBe(false);
     const log = readFileSync(result.logPath, "utf8");
     expect(log).toMatch(/REPORTER\s+ERROR\s+model call\s+UNFINISHED/);

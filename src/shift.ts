@@ -6,7 +6,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { FileWorkflowRunStore, workflowRunCheckpoint, type WorkflowRunRecord } from "@future-agi/omega-core";
 import { loadConfig, type NightWatchConfig } from "./core/config.js";
-import { loadLedger, type LedgerEntry } from "./core/ledger.js";
+import { loadLedger, type Ledger, type LedgerEntry } from "./core/ledger.js";
 import { createRunLogger, type RunLogger } from "./core/log.js";
 import { openTeamMemory, type TeamMemory } from "./core/memory.js";
 import { installShutdown } from "./core/shutdown.js";
@@ -234,38 +234,36 @@ export interface FinalReportOptions {
   now?: () => number;
   /** The team memory of the shift: its notes become the report's "What the team remembered" section. */
   memory?: Pick<TeamMemory, "notes">;
-  /** What the supervisor counted during the shift: resumes and the run left for the next night. */
+  /** What the supervisor counted during the shift: how often it resumed a run. */
   stats?: () => ShiftStats;
-  /** What the runs of the shift counted: its model calls go into the run stats. */
-  tally?: Pick<ShiftTally, "modelCalls">;
+  /** What the runs of the shift counted: model calls, and the jobs found (those not in the ledger are unfinished). */
+  tally?: Pick<ShiftTally, "modelCalls" | "scanned">;
 }
 
 export interface ShiftStats {
   resumes: number;
-  /** Runs that stopped before they finished and wait for the next night. */
-  unfinished: number;
 }
 
-/** Wraps a runner so the shift can report how often it resumed and whether a run was left unfinished. */
+/** Wraps a runner so the shift can report how often it resumed a run. */
 export function trackRunner(runner: ShiftRunner): { runner: ShiftRunner; stats: () => ShiftStats } {
   let resumes = 0;
-  let lastStatus: string | undefined;
-  const finished = async (run: Promise<FinishedRun>): Promise<FinishedRun> => {
-    const result = await run;
-    lastStatus = result.status;
-    return result;
-  };
   return {
     runner: {
       findUnfinished: () => runner.findUnfinished(),
-      start: () => finished(runner.start()),
+      start: () => runner.start(),
       resume: (recordId) => {
         resumes += 1;
-        return finished(runner.resume(recordId));
+        return runner.resume(recordId);
       },
     },
-    stats: () => ({ resumes, unfinished: lastStatus === undefined || lastStatus === "succeeded" ? 0 : 1 }),
+    stats: () => ({ resumes }),
   };
+}
+
+/** Jobs a scan found that are not in the ledger: they were not finished and are tried again next night. */
+function unfinishedJobs(scanned: ReadonlySet<string>, ledger: Pick<Ledger, "list">): number {
+  const recorded = new Set(ledger.list().map((entry) => entry.jobId));
+  return [...scanned].filter((jobId) => !recorded.has(jobId)).length;
 }
 
 function reportJobOf(entry: LedgerEntry): ReportJob {
@@ -295,7 +293,7 @@ export function createFinalReport(options: FinalReportOptions): () => string {
       .filter((entry) => entry.finishedAt >= since)
       .map(reportJobOf);
     const skipped = jobs.filter((job) => job.verdict === "skipped").length;
-    const counted = stats?.() ?? { resumes: undefined, unfinished: 0 };
+    const counted = stats?.() ?? { resumes: undefined };
     const result = writeMorningReport(
       {
         runId: options.runId,
@@ -303,7 +301,7 @@ export function createFinalReport(options: FinalReportOptions): () => string {
         jobs,
         summary: {
           jobsDone: jobs.length - skipped,
-          unfinished: counted.unfinished,
+          unfinished: options.tally === undefined ? 0 : unfinishedJobs(options.tally.scanned, ledger),
           skipped,
           durationMs: now() - options.startedAt,
           ...(counted.resumes === undefined ? {} : { resumes: counted.resumes }),

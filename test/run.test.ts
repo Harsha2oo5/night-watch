@@ -24,6 +24,7 @@ import {
   logEventFor,
   readReviewInput,
   recordFinishedJob,
+  scannedJobIds,
   registerTools,
   type JobFacts,
 } from "../src/workflow/run.js";
@@ -203,6 +204,20 @@ describe("recordFinishedJob", () => {
     const input = facts({ tests: { result: "error", outputTail: "" } });
     expect(recordFinishedJob(ledger, SHA, input, decideJob(input, { verdict: "safe" }))).toBeUndefined();
     expect(ledger.list()).toEqual([]);
+  });
+});
+
+describe("scannedJobIds", () => {
+  it("lists the job ids of a scan result, as an object or as JSON text", () => {
+    const scan = { ok: true, baseSha: SHA, jobs: [{ jobId: "lodash@4.17.21" }, { jobId: "express@5.1.0" }, { nope: 1 }, "x"] };
+    expect(scannedJobIds(scan)).toEqual(["lodash@4.17.21", "express@5.1.0"]);
+    expect(scannedJobIds(JSON.stringify(scan))).toEqual(["lodash@4.17.21", "express@5.1.0"]);
+  });
+
+  it("lists nothing for a result without jobs", () => {
+    expect(scannedJobIds({ ok: false, error: "docker is not running" })).toEqual([]);
+    expect(scannedJobIds("not json")).toEqual([]);
+    expect(scannedJobIds(undefined)).toEqual([]);
   });
 });
 

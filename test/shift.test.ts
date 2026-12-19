@@ -351,7 +351,7 @@ describe("final report", () => {
     expect(text).toContain("- Resumes: not tracked");
   });
 
-  it("reports the resumes and the run left for tomorrow that the supervisor counted", async () => {
+  it("reports the resumes that the supervisor counted", async () => {
     dir = mkdtempSync(path.join(tmpdir(), "shift-report-"));
     const runner = {
       findUnfinished: vi.fn().mockResolvedValueOnce({ recordId: "rec-1", runId: "r1", node: "n", step: "superstep 2" }).mockResolvedValue(undefined),
@@ -359,17 +359,37 @@ describe("final report", () => {
       resume: vi.fn().mockResolvedValue({ runId: "r1", status: "succeeded" }),
     };
     const tracked = trackRunner(runner as unknown as ShiftRunner);
-    expect(tracked.stats()).toEqual({ resumes: 0, unfinished: 0 });
+    expect(tracked.stats()).toEqual({ resumes: 0 });
     expect((await tracked.runner.findUnfinished())?.recordId).toBe("rec-1");
     await tracked.runner.resume("rec-1");
-    expect(tracked.stats()).toEqual({ resumes: 1, unfinished: 0 });
+    expect(tracked.stats()).toEqual({ resumes: 1 });
     await tracked.runner.start();
-    expect(tracked.stats()).toEqual({ resumes: 1, unfinished: 1 });
+    expect(tracked.stats()).toEqual({ resumes: 1 });
 
     const write = createFinalReport({ runId: "s", startedAt: Date.now(), ledgerFile: path.join(dir, "l.json"), reportsDir: path.join(dir, "r"), stats: tracked.stats });
     const text = readFileSync(write().replace("report ", ""), "utf8");
     expect(text).toContain("- Resumes: 1");
-    expect(text).toContain("- Unfinished jobs carried to the next night: 1");
+    // A run that ended `waiting` is not a job: with no job scanned, nothing is carried over.
+    expect(text).toContain("- Unfinished jobs carried to the next night: 0");
+  });
+
+  it("counts only the scanned jobs that are not in the ledger as unfinished, even when the run failed", () => {
+    dir = mkdtempSync(path.join(tmpdir(), "shift-report-"));
+    const ledgerFile = path.join(dir, "ledger.json");
+    const finishedAt = new Date(Date.now() + 1000).toISOString();
+    const ledger = loadLedger({ file: ledgerFile });
+    ledger.record({ jobId: "lodash@4.17.21", baseSha: SHA, verdict: "safe", reason: "tests pass", branch: "nw/lodash", finishedAt });
+    ledger.record({ jobId: "express@5.1.0", baseSha: SHA, verdict: "skipped", reason: "no change", branch: "", finishedAt });
+    const tally = createTally();
+    tally.recordScanned(["lodash@4.17.21", "express@5.1.0", "zod@3.23.8"]);
+    tally.recordScanned(["zod@3.23.8", "left-pad@1.3.0"]);
+    const write = createFinalReport({ runId: "s", startedAt: Date.now() - 1000, ledgerFile, reportsDir: path.join(dir, "r"), tally });
+    expect(readFileSync(write().replace("report ", ""), "utf8")).toContain("- Unfinished jobs carried to the next night: 2");
+
+    const finished = createTally();
+    finished.recordScanned(["lodash@4.17.21", "express@5.1.0"]);
+    const again = createFinalReport({ runId: "s", startedAt: Date.now() - 1000, ledgerFile, reportsDir: path.join(dir, "r"), tally: finished });
+    expect(readFileSync(again().replace("report ", ""), "utf8")).toContain("- Unfinished jobs carried to the next night: 0");
   });
 
   it("shows the reviewer's risk of a job that needs review", () => {

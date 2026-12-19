@@ -465,7 +465,7 @@ export interface RunOptions {
   createProvider?: (modelId: string, options: { apiKey: string }) => ModelProvider;
   /** Retry settings of the model calls, replaceable in tests (a fake clock). */
   modelCall?: ModelRuntimeOptions["callOptions"];
-  /** What the shift counts across its runs (model calls). Off when absent. */
+  /** What the shift counts across its runs (model calls, scanned jobs). Off when absent. */
   tally?: ShiftTally;
   /** Replaceable in tests; defaults to `git rev-parse HEAD` in the target. */
   readBaseSha?: (repo: string) => Promise<string>;
@@ -619,6 +619,13 @@ function baseShaOf(content: unknown): string | undefined {
   return isRecord(parsed) && parsed.ok === true ? text(parsed, "baseSha") : undefined;
 }
 
+/** The ids of the jobs a scan result lists. */
+export function scannedJobIds(content: unknown): string[] {
+  const parsed = parseJsonText(content);
+  const jobs: unknown[] = isRecord(parsed) && Array.isArray(parsed.jobs) ? parsed.jobs : [];
+  return jobs.map((job) => (isRecord(job) ? text(job, "jobId") : undefined)).filter((id): id is string => id !== undefined);
+}
+
 /** The commit the scan judged: noted when the scout step finishes, read from the target when a resume skipped that step. */
 function createBaseShaSource(repo: string, read: (repo: string) => Promise<string>) {
   let known: string | undefined;
@@ -662,6 +669,7 @@ function createStepHooks(
     afterToolNode: (ctx, result) => {
       if (ctx.toolName === SCAN_TOOL) {
         baseSha.remember(baseShaOf(result.content));
+        options.tally?.recordScanned(scannedJobIds(result.content));
       }
     },
     afterNode: chainAfterNode(
