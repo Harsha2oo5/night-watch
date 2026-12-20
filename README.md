@@ -56,7 +56,7 @@ Steps:
    cp .env.example .env
    # then set GROQ_API_KEY (and optionally GEMINI_API_KEY)
    ```
-2. Edit `night-watch.config.json` so `targetRepo` points at the repository to upgrade. Adjust `commands` (install, build, test) if the target needs different ones.
+2. Edit `night-watch.config.json` so `targetRepo` points at the repository to upgrade. Adjust `commands` (install, build, test) if the target needs different ones. The test step is killed after `testTimeoutMinutes` (30 by default, at least 1, may be fractional); a timed-out test step is re-run once like a failing one and reported as a failure if it times out or fails again. Install and build keep fixed 15 minute timeouts.
 3. Install and start the shift:
    ```bash
    npm install

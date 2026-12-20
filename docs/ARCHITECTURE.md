@@ -117,7 +117,7 @@ stateDiagram-v2
     upgrading --> testing: branch ready, lockfile updated
     upgrading --> skipped: no install candidate / peer conflict
     testing --> reviewing: tests ran (pass or fail)
-    testing --> testing: fail → re-run once (flaky check)
+    testing --> testing: fail or test timeout → re-run once (flaky check)
     reviewing --> safe: pass + patch/minor + no breaking notes
     reviewing --> review: pass + major or notable changelog notes
     reviewing --> broken: tests fail on both attempts
@@ -203,6 +203,7 @@ flowchart TD
 - `maxJobsPerRun`: 15
 - `maxModelCallsPerJob`: 6
 - `retryFlakyOnce`: true
+- `testTimeoutMinutes`: 30 (test step only; install and build are fixed at 15 minutes)
 
 **Free-tier limits:** Scout and Tester use no model. The Upgrader uses Groq's
 `gpt-oss-20b`, and only the Reviewer and Reporter use `gpt-oss-120b`. Gemini Flash is
