@@ -92,19 +92,81 @@ describe("runTests", () => {
     expect(commandsRun()).toEqual(["npm ci", "npm run build"]);
   });
 
-  it("reports a timeout as an error and does not retry it", async () => {
-    answer(run(), run(), run({ exitCode: -1, timedOut: true, durationMs: 1000, stdoutTail: "still running" }));
+  it("fails when the test step times out on both runs, noting the timeout", async () => {
+    answer(
+      run(),
+      run(),
+      run({ exitCode: -1, timedOut: true, durationMs: 1000, stdoutTail: "first" }),
+      run({ exitCode: -1, timedOut: true, durationMs: 2000, stdoutTail: "still running" }),
+    );
     const result = await runTests({ worktreePath: WORKTREE, settings });
-    expect(result.result).toBe("error");
-    expect(result.failedStep).toBe("test");
-    expect(result.outputTail).toBe("test step timed out\nstill running");
+    expect(result).toEqual({
+      result: "fail",
+      failedStep: "test",
+      durationMs: 3020,
+      outputTail: "test step timed out\nstill running",
+    });
+    expect(commandsRun()).toHaveLength(4);
+  });
+
+  it("flags a test timeout followed by a passing re-run as flaky", async () => {
+    answer(run(), run(), run({ exitCode: -1, timedOut: true, stdoutTail: "hung" }), run({ stdoutTail: "all passed" }));
+    const result = await runTests({ worktreePath: WORKTREE, settings });
+    expect(result).toEqual({
+      result: "flaky",
+      failedStep: "test",
+      durationMs: 40,
+      outputTail: "test step timed out\nhung",
+    });
+  });
+
+  it("fails when a test timeout is followed by a failing re-run, without a timeout note", async () => {
+    answer(run(), run(), run({ exitCode: -1, timedOut: true }), run({ exitCode: 1, stdoutTail: "27 failed" }));
+    const result = await runTests({ worktreePath: WORKTREE, settings });
+    expect(result).toMatchObject({ result: "fail", failedStep: "test", outputTail: "27 failed" });
+  });
+
+  it("fails on one test timeout when retryFlakyOnce is off", async () => {
+    answer(run(), run(), run({ exitCode: -1, timedOut: true, stdoutTail: "still running" }));
+    const result = await runTests({ worktreePath: WORKTREE, settings: { commands, retryFlakyOnce: false } });
+    expect(result).toMatchObject({
+      result: "fail",
+      failedStep: "test",
+      outputTail: "test step timed out\nstill running",
+    });
     expect(commandsRun()).toHaveLength(3);
   });
 
-  it("reports a timeout of the re-run as an error", async () => {
-    answer(run(), run(), run({ exitCode: 1 }), run({ exitCode: -1, timedOut: true }));
+  it("reports a test step whose container never started as an error, without a re-run", async () => {
+    answer(run(), run(), run({ exitCode: -1, stderrTail: "failed to start docker" }));
     const result = await runTests({ worktreePath: WORKTREE, settings });
     expect(result).toMatchObject({ result: "error", failedStep: "test" });
+    expect(result.outputTail).toBe("failed to start docker");
+    expect(commandsRun()).toHaveLength(3);
+  });
+
+  it("reports a re-run that never started as an error", async () => {
+    answer(run(), run(), run({ exitCode: 1 }), run({ exitCode: -1, stderrTail: "failed to start docker" }));
+    const result = await runTests({ worktreePath: WORKTREE, settings });
+    expect(result).toMatchObject({ result: "error", failedStep: "test", outputTail: "failed to start docker" });
+  });
+
+  it.each(["install", "build"] as const)("reports a %s timeout as an error and stops", async (step) => {
+    answer(...(step === "build" ? [run()] : []), run({ exitCode: -1, timedOut: true, stdoutTail: "stuck" }));
+    const result = await runTests({ worktreePath: WORKTREE, settings });
+    expect(result).toMatchObject({ result: "error", failedStep: step, outputTail: `${step} step timed out\nstuck` });
+    expect(commandsRun()).toHaveLength(step === "build" ? 2 : 1);
+  });
+
+  it("gives the configured timeout to the test step only, on the run and the re-run", async () => {
+    answer(run(), run(), run({ exitCode: 1 }), run());
+    await runTests({ worktreePath: WORKTREE, settings: { ...settings, testTimeoutMinutes: 1.5 } });
+    expect(sandboxMock.runInSandbox.mock.calls.map((call) => call[2])).toEqual([
+      STEP_TIMEOUT_MS.install,
+      STEP_TIMEOUT_MS.build,
+      90_000,
+      90_000,
+    ]);
   });
 
   it("reports a docker that could not start as an error", async () => {

@@ -1,6 +1,6 @@
 // Tester: runs a target's install, build and test commands in the sandbox, in order,
-// and reduces them to one verdict-ready result. A failing test step is re-run once to
-// tell a flaky test from a broken upgrade.
+// and reduces them to one verdict-ready result. A failing or timed-out test step is re-run
+// once to tell a flaky test from a broken upgrade.
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { tool } from "@future-agi/omega-core";
@@ -17,7 +17,10 @@ export const TEST_STEPS: readonly TestStep[] = ["install", "build", "test"];
 /** Most lines of output the result keeps. */
 export const OUTPUT_TAIL_LINES = 60;
 
-/** How long each step may run before its container is killed. */
+/**
+ * How long each step may run before its container is killed. The test step's value is the
+ * default; `testTimeoutMinutes` overrides it.
+ */
 export const STEP_TIMEOUT_MS: Readonly<Record<TestStep, number>> = {
   install: 900_000,
   build: 900_000,
@@ -28,9 +31,11 @@ export type TestResultKind = "pass" | "fail" | "flaky" | "error";
 
 export type TesterResult = {
   /**
-   * `pass`: every step passed. `fail`: a step exited non-zero (a test step, on both runs when
-   * it is re-run). `flaky`: the test step failed once, then passed. `error`: no verdict is
-   * possible, because a step timed out or the sandbox could not start.
+   * `pass`: every step passed. `fail`: a step exited non-zero, or the test step timed out (a
+   * test step, on both runs when it is re-run). `flaky`: the test step failed or timed out
+   * once, then passed. `error`: no verdict is possible, because install or build timed out or
+   * the sandbox could not start a step. A hanging test run is a failure, not an error, so the
+   * job still reaches the ledger.
    */
   result: TestResultKind;
   /** The step that failed, errored or flaked; null for `pass`. */
@@ -51,6 +56,8 @@ export type SandboxRunner = (
 export interface TesterSettings {
   commands: CommandsConfig;
   retryFlakyOnce: boolean;
+  /** How long the test step may run, in minutes; defaults to 30. */
+  testTimeoutMinutes?: number | undefined;
 }
 
 export interface RunTestsOptions {
@@ -67,9 +74,19 @@ function succeeded(run: SandboxResult): boolean {
   return run.exitCode === 0 && !run.timedOut;
 }
 
-/** A timeout or a command that never started says nothing about the upgrade. */
+/** A command whose container never started says nothing about the upgrade. */
+function neverStarted(run: SandboxResult): boolean {
+  return !run.timedOut && run.exitCode === NOT_RUN;
+}
+
+/** Install and build: a timeout or a command that never started says nothing about the upgrade. */
 function inconclusive(run: SandboxResult): boolean {
-  return run.timedOut || run.exitCode === NOT_RUN;
+  return run.timedOut || neverStarted(run);
+}
+
+function timeoutFor(step: TestStep, settings: TesterSettings): number {
+  const minutes = settings.testTimeoutMinutes;
+  return step === "test" && minutes !== undefined ? Math.round(minutes * 60_000) : STEP_TIMEOUT_MS[step];
 }
 
 /** Keeps the last `OUTPUT_TAIL_LINES` lines of stdout then stderr, with secrets removed. */
@@ -89,25 +106,34 @@ function stopped(
 }
 
 /**
- * Re-runs the failing test step once. A pass is flaky: the first failure's output is kept,
- * because that is what a reviewer needs to see. Anything else stands as a failure.
+ * Judges a test step that did not pass. A run that never started is an error. Otherwise, with
+ * retryFlakyOnce, the step is re-run once: a pass is flaky (the first run's output is kept,
+ * because that is what a reviewer needs to see), a failure or timeout of the re-run is a
+ * failure, and a re-run that never started is an error. Without a re-run, one failure or
+ * timeout is a failure.
  */
-async function retryTestStep(
+async function judgeTestStep(
   sandbox: SandboxRunner,
   options: RunTestsOptions,
   first: SandboxResult,
   elapsed: number,
 ): Promise<TesterResult> {
+  if (neverStarted(first)) {
+    return stopped("error", "test", first, elapsed);
+  }
+  if (!options.settings.retryFlakyOnce) {
+    return stopped("fail", "test", first, elapsed);
+  }
   const second = await sandbox(
     options.worktreePath,
     options.settings.commands.test,
-    STEP_TIMEOUT_MS.test,
+    timeoutFor("test", options.settings),
   );
   const durationMs = elapsed + second.durationMs;
   if (succeeded(second)) {
     return stopped("flaky", "test", first, durationMs);
   }
-  return stopped(inconclusive(second) ? "error" : "fail", "test", second, durationMs);
+  return stopped(neverStarted(second) ? "error" : "fail", "test", second, durationMs);
 }
 
 /**
@@ -120,19 +146,20 @@ export async function runTests(options: RunTestsOptions): Promise<TesterResult> 
   let last: SandboxResult | undefined;
 
   for (const step of TEST_STEPS) {
-    const run = await sandbox(options.worktreePath, options.settings.commands[step], STEP_TIMEOUT_MS[step]);
+    const run = await sandbox(
+      options.worktreePath,
+      options.settings.commands[step],
+      timeoutFor(step, options.settings),
+    );
     elapsed += run.durationMs;
     last = run;
     if (succeeded(run)) {
       continue;
     }
-    if (inconclusive(run)) {
-      return stopped("error", step, run, elapsed);
+    if (step === "test") {
+      return judgeTestStep(sandbox, options, run, elapsed);
     }
-    if (step === "test" && options.settings.retryFlakyOnce) {
-      return retryTestStep(sandbox, options, run, elapsed);
-    }
-    return stopped("fail", step, run, elapsed);
+    return stopped(inconclusive(run) ? "error" : "fail", step, run, elapsed);
   }
   return {
     result: "pass",
@@ -181,8 +208,10 @@ export function createTesterTool(deps: TesterToolDeps = {}) {
     name: "run_tests",
     description:
       "Tester: run the target's install, build and test commands (from the config) in the Docker " +
-      "sandbox against one job's worktree, in order, stopping at the first failure. A failing test " +
-      "step is re-run once when retryFlakyOnce is set; a pass on the re-run is reported as flaky. " +
+      "sandbox against one job's worktree, in order, stopping at the first failure. A failing or " +
+      "timed-out test step is re-run once when retryFlakyOnce is set; a pass on the re-run is " +
+      "reported as flaky, and a failure or timeout of the re-run (or of the only run) as fail. " +
+      "A timeout of install or build, or a step that could not start, is reported as error. " +
       "Returns { result: pass|fail|flaky|error, failedStep, durationMs, outputTail }, with at most " +
       `${OUTPUT_TAIL_LINES} lines of redacted output. Never throws for a failing command.`,
     inputSchema: {
