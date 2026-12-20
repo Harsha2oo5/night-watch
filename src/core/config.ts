@@ -36,6 +36,8 @@ export interface NightWatchConfig {
   maxJobsPerRun: number;
   maxModelCallsPerJob: number;
   retryFlakyOnce: boolean;
+  /** How long the test step may run before its container is killed. */
+  testTimeoutMinutes: number;
   models: Record<AgentName, AgentModels>;
   sandbox: SandboxConfig;
 }
@@ -61,6 +63,7 @@ export const DEFAULT_SETTINGS = {
   maxJobsPerRun: 15,
   maxModelCallsPerJob: 6,
   retryFlakyOnce: true,
+  testTimeoutMinutes: 30,
 } as const;
 
 export const DEFAULT_CONFIG_FILE = "night-watch.config.json";
@@ -305,6 +308,7 @@ export function parseConfig(
     maxJobsPerRun: readNumber(raw, "maxJobsPerRun", { min: 1, integer: true }, problems),
     maxModelCallsPerJob: readNumber(raw, "maxModelCallsPerJob", { min: 1, integer: true }, problems),
     retryFlakyOnce: readBoolean(raw, "retryFlakyOnce", problems),
+    testTimeoutMinutes: readNumber(raw, "testTimeoutMinutes", { min: 1, integer: false }, problems),
     models: readModels(raw.models, problems),
     sandbox: readSandbox(raw.sandbox, baseDir, problems),
   };

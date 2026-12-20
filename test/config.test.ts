@@ -76,6 +76,7 @@ describe("parseConfig overrides", () => {
         maxJobsPerRun: 3,
         maxModelCallsPerJob: 2,
         retryFlakyOnce: false,
+        testTimeoutMinutes: 2.5,
         commands: { install: "pnpm i" },
         models: { reviewer: { model: "gemini:gemini-3.6-pro" } },
       },
@@ -88,6 +89,7 @@ describe("parseConfig overrides", () => {
       maxJobsPerRun: 3,
       maxModelCallsPerJob: 2,
       retryFlakyOnce: false,
+      testTimeoutMinutes: 2.5,
     });
     expect(config.commands).toEqual({ ...DEFAULT_COMMANDS, install: "pnpm i" });
     expect(config.models.reviewer).toEqual({
@@ -136,6 +138,22 @@ describe("parseConfig validation errors", () => {
       'maxJobsPerRun: must be an integer >= 1, got "many"',
       "maxModelCallsPerJob: must be an integer >= 1, got null",
     ]);
+  });
+
+  it("defaults testTimeoutMinutes to 30 and accepts a fractional value of at least 1", () => {
+    expect(parseConfig({ targetRepo: "t" }, dir).testTimeoutMinutes).toBe(30);
+    expect(parseConfig({ targetRepo: "t", testTimeoutMinutes: 1 }, dir).testTimeoutMinutes).toBe(1);
+    expect(parseConfig({ targetRepo: "t", testTimeoutMinutes: 45.5 }, dir).testTimeoutMinutes).toBe(45.5);
+  });
+
+  it("rejects a testTimeoutMinutes below 1, or not a finite number", () => {
+    expect(problemsOf({ targetRepo: "t", testTimeoutMinutes: 0.5 })).toEqual([
+      "testTimeoutMinutes: must be a number >= 1, got 0.5",
+    ]);
+    expect(problemsOf({ targetRepo: "t", testTimeoutMinutes: "30" })).toEqual([
+      'testTimeoutMinutes: must be a number >= 1, got "30"',
+    ]);
+    expect(problemsOf({ targetRepo: "t", testTimeoutMinutes: Number.NaN })[0]).toContain("testTimeoutMinutes: must be a number");
   });
 
   it("rejects NaN-like values that JSON cannot carry but a caller might pass", () => {
